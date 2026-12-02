@@ -206,7 +206,7 @@ Rules for the prose:
 - One finding per item. Give file and line, the scenario, and the evidence. List every other place from `instances` on the same item, except any its verifier rejected. Leave out praise and summaries of the diff.
 - Mark a finding whose origin is `missed` with "missed in an earlier round". Mark a finding with a non-empty `recurs` with "came back after an earlier fix".
 - Put code in backticks: identifiers, calls, paths, `file:line`, commands, flags and values.
-- Plain words, short sentences, active voice. No em dashes, no emoji, no "it's worth noting".
+- Plain words, connected sentences that state how ideas relate, active voice. No em dashes, no emoji, no "it's worth noting".
 - Cite the `REVIEW.md` rule or axiom ID when a finding rests on one.
 - Leave out the dropped findings. They stay in the review's history.
 
