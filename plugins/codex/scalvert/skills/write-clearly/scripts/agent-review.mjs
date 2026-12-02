@@ -3727,15 +3727,70 @@ function maskExempt(text, { links = false } = {}) {
   });
 }
 function isTitleCase(heading) {
-  const words = heading.replace(/[`*_[\]()]/g, "").split(/\s+/).filter((w) => /^[A-Za-z]/.test(w));
-  if (words.length < 3) return false;
-  const significant = words.slice(1).filter((w) => !SMALL_WORDS.has(w.toLowerCase()));
+  const words2 = heading.replace(/[`*_[\]()]/g, "").split(/\s+/).filter((w) => /^[A-Za-z]/.test(w));
+  if (words2.length < 3) return false;
+  const significant = words2.slice(1).filter((w) => !SMALL_WORDS.has(w.toLowerCase()));
   if (significant.length < 2) return false;
   const capitalized = significant.filter((w) => /^[A-Z]/.test(w) && !/^[A-Z0-9]+$/.test(w) && !/[a-z][A-Z]/.test(w));
   return capitalized.length === significant.length;
 }
-function check(text) {
+var SHORT_SENTENCE_WORDS = 8;
+var SHORT_RUN = 3;
+var PAIR_SENTENCE_WORDS = 10;
+var PIVOT = /^(?:nothing|no one|nobody|none|not|never|but|yet|very little|little|few|only|still|instead|meanwhile)\b/i;
+function paragraphs(text) {
+  const lines = text.split(/\r?\n/);
+  const map = spanMap(lines);
+  const out = [];
+  let current2 = null;
+  const close = () => {
+    if (current2) out.push(current2);
+    current2 = null;
+  };
+  lines.forEach((line, i) => {
+    const heading = /^\s{0,3}#{1,6}\s/.test(line);
+    if (!map[i] || !line.trim() || heading || /^\s*\|/.test(line)) {
+      close();
+      return;
+    }
+    let prose = line;
+    for (const [s, e] of [...map[i].spans].reverse()) prose = prose.slice(0, s) + "code" + prose.slice(e);
+    const item = prose.match(/^\s{0,3}(?:[-*+]|\d+[.)])\s+(.*)$/);
+    if (item) {
+      close();
+      prose = item[1];
+    }
+    if (!current2) current2 = { line: i + 1, text: "" };
+    current2.text += ` ${prose}`;
+  });
+  close();
+  return out;
+}
+var words = (sentence) => sentence.replace(/[*_]/g, "").split(/\s+/).filter((w) => /[A-Za-z0-9]/.test(w)).length;
+function parataxis(text) {
   const findings = [];
+  for (const { line, text: para } of paragraphs(text)) {
+    const sentences = para.trim().split(/(?<=[.!?]["')\]*_”’]*)\s+(?=["'(*_“‘]*[A-Z0-9])/).map((s) => s.trim()).filter(Boolean);
+    const sizes = sentences.map(words);
+    let flagged = false;
+    for (let k = 0; k + SHORT_RUN <= sizes.length && !flagged; k++) {
+      if (sizes.slice(k, k + SHORT_RUN).every((n) => n <= SHORT_SENTENCE_WORDS)) {
+        findings.push({ line, rule: "run of short sentences", excerpt: sentences.slice(k, k + SHORT_RUN).join(" ").slice(0, 80) });
+        flagged = true;
+      }
+    }
+    for (let k = 0; k + 1 < sizes.length && !flagged; k++) {
+      const second = sentences[k + 1].replace(/^[*_"'(“‘]+/, "");
+      if (sizes[k] <= PAIR_SENTENCE_WORDS && sizes[k + 1] <= PAIR_SENTENCE_WORDS && PIVOT.test(second)) {
+        findings.push({ line, rule: "short contrast pair", excerpt: `${sentences[k]} ${sentences[k + 1]}`.slice(0, 80) });
+        flagged = true;
+      }
+    }
+  }
+  return findings;
+}
+function check(text) {
+  const findings = [...parataxis(text)];
   const add = (line, rule, excerpt) => findings.push({ line, rule, excerpt: excerpt.trim().slice(0, 80) });
   let watched = [];
   const endParagraph = () => {
@@ -4090,37 +4145,37 @@ function splitCommand(command) {
   return [...parts, ...nested].map((p) => p.trim().replace(/\s+/g, " ")).filter(Boolean).map((p) => p.replace(/^\(+\s*|\s*\)+$/g, "")).filter(Boolean);
 }
 function normalize(sub, { forAllow }) {
-  let words = sub.split(" ");
+  let words2 = sub.split(" ");
   for (; ; ) {
-    const w = words[0];
+    const w = words2[0];
     if (w === void 0) break;
     const assign = w.match(/^([A-Za-z_][A-Za-z0-9_]*)=/);
     if (assign) {
       if (forAllow && !SAFE_ENV.has(assign[1])) return null;
-      words = words.slice(1);
+      words2 = words2.slice(1);
       continue;
     }
     if (WRAPPERS.has(w)) {
-      if (w === "command" && words[1] === "-v") break;
-      words = words.slice(1);
+      if (w === "command" && words2[1] === "-v") break;
+      words2 = words2.slice(1);
       if (w === "timeout") {
-        while (words[0]?.startsWith("-")) words = words.slice(1);
-        words = words.slice(1);
+        while (words2[0]?.startsWith("-")) words2 = words2.slice(1);
+        words2 = words2.slice(1);
       } else if (w === "nice") {
-        if (words[0] === "-n") words = words.slice(2);
-        else if (/^-\d+$/.test(words[0] ?? "")) words = words.slice(1);
+        if (words2[0] === "-n") words2 = words2.slice(2);
+        else if (/^-\d+$/.test(words2[0] ?? "")) words2 = words2.slice(1);
       } else if (w === "stdbuf") {
-        while (words[0]?.startsWith("-")) words = words.slice(1);
+        while (words2[0]?.startsWith("-")) words2 = words2.slice(1);
       }
       continue;
     }
-    if (w === "xargs" && words[1] && !words[1].startsWith("-")) {
-      words = words.slice(1);
+    if (w === "xargs" && words2[1] && !words2[1].startsWith("-")) {
+      words2 = words2.slice(1);
       continue;
     }
     break;
   }
-  return words.join(" ");
+  return words2.join(" ");
 }
 function ruleMatchesBash(rule, sub) {
   const { tool, pattern } = parseRule(rule);
