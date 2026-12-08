@@ -53,7 +53,7 @@
  */
 
 // cli/src/cli.mjs
-import { readFileSync as readFileSync9 } from "node:fs";
+import { readFileSync as readFileSync10 } from "node:fs";
 
 // node_modules/commander/lib/error.js
 var CommanderError = class extends Error {
@@ -5708,12 +5708,12 @@ function next(state) {
   if (r.status === "verifying") {
     const findings = state.findings.filter((f) => f.round === r.round && !f.duplicateOf);
     const policy = r.policy.resolved;
-    const verify = findings.filter((f) => !(f.decisions["finding-verification"] ?? []).length).map((f) => ({
+    const verify2 = findings.filter((f) => !(f.decisions["finding-verification"] ?? []).length).map((f) => ({
       ...candidate(f),
       author: f.author,
       verifierMust: policy.independence.verifier === "family" ? { notFamily: f.author.family } : { notModel: f.author.model }
     }));
-    if (verify.length) return { status: "verifying", ...base, waitingOn: "agent", action: { do: "verify", findings: verify }, human };
+    if (verify2.length) return { status: "verifying", ...base, waitingOn: "agent", action: { do: "verify", findings: verify2 }, human };
     const decide2 = [];
     const again = [];
     for (const f of findings) {
@@ -5927,16 +5927,16 @@ function prepareMerge({ eligibility, recheck, executor = dryRunExecutor, repo, n
   if (!executor?.dryRun) {
     throw new WorkflowError(REFUSED, "no merge executor is available", [why("no-executor", "this harness performs dry runs only")]);
   }
-  const fresh = recheck();
-  const changed = KEYS.filter(([, get2]) => get2(fresh.provenance) !== get2(eligibility.provenance)).map(([name]) => name);
-  if (fresh.outcome !== ELIGIBLE || changed.length) {
+  const fresh2 = recheck();
+  const changed = KEYS.filter(([, get2]) => get2(fresh2.provenance) !== get2(eligibility.provenance)).map(([name]) => name);
+  if (fresh2.outcome !== ELIGIBLE || changed.length) {
     throw new WorkflowError(REFUSED, "the eligibility decision is stale", [
       ...changed.map((name) => why("stale-eligibility", `the ${name} changed after eligibility was decided`)),
-      ...fresh.outcome !== ELIGIBLE ? [why("no-longer-eligible", `a fresh check says ${fresh.outcome}`), ...fresh.reasons] : []
+      ...fresh2.outcome !== ELIGIBLE ? [why("no-longer-eligible", `a fresh check says ${fresh2.outcome}`), ...fresh2.reasons] : []
     ]);
   }
-  const simulated = fresh.provenance.factsSource !== "github";
-  return { executor: executor.name, simulated, decidedOn: eligibility.provenance, recheckedOn: fresh.provenance, result: executor.merge({ repo, number: number2, sha: fresh.provenance.observed.head }) };
+  const simulated = fresh2.provenance.factsSource !== "github";
+  return { executor: executor.name, simulated, decidedOn: eligibility.provenance, recheckedOn: fresh2.provenance, result: executor.merge({ repo, number: number2, sha: fresh2.provenance.observed.head }) };
 }
 
 // node_modules/agent-review/src/core/decide/local-facts.mjs
@@ -6855,7 +6855,7 @@ function dispose(ledger, id, as, note, { actor = null } = {}) {
   return finding;
 }
 var LENS_NAME = /^[a-z][a-z-]*$/;
-var MODEL_ID = /^[\w.-]+\/[\w.:@-]+$/;
+var MODEL_ID = /^[\w.-]+(\/[\w.:@-]+)+$/;
 function checkModel2(model, what = "model") {
   if (typeof model !== "string" || !MODEL_ID.test(model)) {
     throw new LedgerError(`${what} must look like provider/model-id, got "${model}"`);
@@ -6876,9 +6876,9 @@ function recordRun(ledger, { lens, model, findings = 0 }) {
   current2.runs.push({ lens, model, findings: Number(findings) || 0, at: (/* @__PURE__ */ new Date()).toISOString() });
   return current2.runs.length;
 }
-var GATEWAYS = /* @__PURE__ */ new Set(["glean", "openrouter", "bedrock", "vertex"]);
+var GATEWAYS = /* @__PURE__ */ new Set(["glean", "openrouter", "bedrock", "vertex", "azure", "aws", "gcp", "nvidia"]);
 var NAMED_FAMILIES = [
-  [/^(anthropic[.:/-])?claude/i, "anthropic"],
+  [/^(anthropic[.:/-])?(bedrock-)?claude/i, "anthropic"],
   [/^(openai[.:/-])?(gpt|o\d|chatgpt|codex)/i, "openai"],
   [/^(google[.:/-])?gemini/i, "google"],
   [/^(x-?ai[.:/-])?grok/i, "xai"],
@@ -6892,12 +6892,26 @@ var NAMED_FAMILIES = [
 ];
 function family(model) {
   if (!model) return null;
-  const [provider, ...rest] = String(model).split("/");
+  const [provider, ...rest] = String(fromHarnessModel(model)).split("/");
   const p = provider.toLowerCase();
   if (!GATEWAYS.has(p)) return p;
   const name = rest.join("/").replace(/^(us|eu|apac|ap|global)\./i, "");
-  const hit = NAMED_FAMILIES.find(([re]) => re.test(name));
+  const last = name.split("/").at(-1);
+  const hit = NAMED_FAMILIES.find(([re]) => re.test(name) || re.test(last));
   return hit ? hit[1] : p;
+}
+var ROUTES = ["azure", "aws", "gcp", "nvidia", "openai", "xai"];
+var ONE_SLASH = /^[\w.-]+\/[\w.:@-]+$/;
+var ENCODED = new RegExp(`^([\\w.-]+)/([\\w.:-]+)@(${ROUTES.join("|")})$`);
+function toHarnessModel(model) {
+  const parts = String(model).split("/");
+  if (typeof model !== "string" || ONE_SLASH.test(model) || parts.length < 3 || !ROUTES.includes(parts[0])) return model;
+  const [route, vendor, ...rest] = parts;
+  return `${vendor}/${rest.join("-")}@${route}`;
+}
+function fromHarnessModel(model) {
+  const hit = String(model).match(ENCODED);
+  return hit ? `${hit[3]}/${hit[1]}/${hit[2]}` : model;
 }
 function roundFamilies(ledger, round) {
   const r = ledger.rounds.find((x) => x.round === round);
@@ -7145,7 +7159,14 @@ function value(args, flag) {
   return found;
 }
 function withFamilies(args) {
-  const out = [...args];
+  const out = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    const flag = Object.keys(FAMILY_FLAGS).find((f) => a === f || a.startsWith(`${f}=`));
+    if (!flag) out.push(a);
+    else if (a === flag) out.push(a, toHarnessModel(args[++i]));
+    else out.push(`${flag}=${toHarnessModel(a.slice(flag.length + 1))}`);
+  }
   for (const [modelFlag, familyFlag] of Object.entries(FAMILY_FLAGS)) {
     const model = value(args, modelFlag);
     if (model && value(args, familyFlag) === void 0) {
@@ -7351,18 +7372,23 @@ function presentOpen(view) {
 
 // cli/src/review-context.mjs
 import { execFileSync as execFileSync3 } from "node:child_process";
-import { copyFileSync, existsSync as existsSync8, mkdirSync as mkdirSync4, mkdtempSync, writeFileSync as writeFileSync3 } from "node:fs";
+import { copyFileSync, existsSync as existsSync9, mkdirSync as mkdirSync5, mkdtempSync, writeFileSync as writeFileSync4 } from "node:fs";
 import { homedir as homedir3, tmpdir } from "node:os";
-import { join as join6 } from "node:path";
+import { join as join7 } from "node:path";
+
+// cli/src/capabilities.mjs
+import { spawnSync } from "node:child_process";
+import { existsSync as existsSync8, mkdirSync as mkdirSync4, readFileSync as readFileSync8, writeFileSync as writeFileSync3 } from "node:fs";
+import { dirname as dirname3, join as join6 } from "node:path";
 
 // cli/src/review-plan.mjs
 import { existsSync as existsSync7, readFileSync as readFileSync7 } from "node:fs";
 import { homedir as homedir2 } from "node:os";
 import { join as join5 } from "node:path";
 var DEPTHS2 = ["quick", "standard", "deep"];
-var HOSTS = ["tau", "claude-code", "codex"];
+var HOSTS = ["tau", "claude-code", "codex", "pi"];
 var TIERS = ["fast", "strong", "tiebreak"];
-var MODEL3 = /^[\w.-]+\/[\w.:@-]+$/;
+var MODEL3 = /^[\w.-]+(\/[\w.:@-]+)+$/;
 var STANDARD_MAX_LENSES = 6;
 var PlanError = class extends Error {
 };
@@ -7485,10 +7511,10 @@ var byFamily = (models) => {
   }
   return [...groups.entries()];
 };
-function resolvePlan({ depth, lenses, host: host2, config = {} }) {
+function resolvePlan({ depth, lenses, host: host2, config = {}, notes = [] }) {
   const rules = DEPTH_RULES[depth];
   const tiers = host2 && config.hosts?.[host2] || {};
-  const warnings = [];
+  const warnings = [...notes];
   const used = { fast: 0, strong: 0 };
   const reviewers = lenses.map((lens) => {
     const tier = rules.strongLenses === "all" || rules.strongLenses.includes(lens) ? "strong" : "fast";
@@ -7529,6 +7555,136 @@ function pickTiebreak(plan, exclude = [], config = {}) {
   const all = Object.values(plan.host && config.hosts?.[plan.host] || {}).flat();
   const model = [...plan.tiebreak.models, ...all].find((m) => !seen.has(family(m))) ?? null;
   return { model, family: model ? family(model) : null, thinking: plan.tiebreak.thinking, ...model ? {} : { note: "no unused family is configured; pick one yourself" } };
+}
+
+// cli/src/capabilities.mjs
+var MANIFEST_VERSION = 1;
+var VERIFIED_FOR_MS = 24 * 60 * 60 * 1e3;
+var RUNNERS = ["pi", "codex", "claude"];
+var PREFERRED_FAMILIES = ["anthropic", "openai", "google"];
+var PROBE_PROMPT = "Reply with the single word: ok";
+function manifestPath() {
+  return process.env.AGENT_REVIEWS_CAPABILITIES || join6(dirname3(userConfigPath()), "capabilities.json");
+}
+function defaultRun(bin, args, { timeout = 2e4, cwd } = {}) {
+  const r = spawnSync(bin, args, { encoding: "utf8", timeout, cwd, maxBuffer: 16 * 1024 * 1024 });
+  return { ok: r.status === 0 && !r.error, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
+}
+function parsePiModels(text) {
+  const rows = [];
+  for (const line of text.split("\n")) {
+    const cols = line.trim().split(/\s+/);
+    if (cols.length < 4 || /^provider$/i.test(cols[0]) || /^(warning|no)\b/i.test(cols[0])) continue;
+    if (!/^[\w.-]+$/.test(cols[0]) || !/^[\w.:@/-]+$/.test(cols[1])) continue;
+    rows.push({ provider: cols[0], model: cols[1] });
+  }
+  return rows;
+}
+function parsePiPackages(text) {
+  return text.split("\n").map((l) => l.match(/^ {2}(\S+)$/)?.[1]).filter(Boolean);
+}
+var planId = ({ provider, model }) => model.includes("/") ? model : `${provider}/${model}`;
+function probe({ env = process.env, run: run4 = defaultRun, previous = null, now = /* @__PURE__ */ new Date() } = {}) {
+  const runners = {};
+  for (const bin of RUNNERS) {
+    const v = run4(bin, ["--version"], { timeout: 1e4 });
+    runners[bin] = v.ok ? { available: true, version: v.stdout.trim().split("\n")[0] } : { available: false };
+  }
+  if (runners.pi.available) {
+    const kept = new Map((previous?.runners?.pi?.models ?? []).map((m) => [m.id, m]));
+    const listed = run4("pi", ["--list-models"]);
+    runners.pi.models = parsePiModels(`${listed.stdout}
+${listed.stderr}`).map((e) => {
+      const id = planId(e);
+      const old = kept.get(id);
+      return { id, provider: e.provider, model: e.model, family: family(id), verified: old?.verified ?? null, checkedAt: old?.checkedAt ?? null };
+    });
+    runners.pi.packages = parsePiPackages(run4("pi", ["list"]).stdout);
+  }
+  return { version: MANIFEST_VERSION, generatedAt: now.toISOString(), runners };
+}
+var TRANSIENT = /\b(429|5\d\d)\b|throttl|capacity|rate limit|timed out|ETIMEDOUT|ECONNRESET/i;
+function verify(manifest, { run: run4 = defaultRun, now = /* @__PURE__ */ new Date(), only = null, models: wanted = [], exact = false } = {}) {
+  const all = manifest.runners.pi?.models ?? [];
+  const targets = all.filter((m) => wanted.includes(m.id));
+  const covered = new Set(targets.map((m) => m.family));
+  if (!exact) {
+    for (const m of all) {
+      if (covered.has(m.family) || only && !only.includes(m.family)) continue;
+      covered.add(m.family);
+      targets.push(m);
+    }
+  }
+  for (const m of targets) {
+    const r = run4(
+      "pi",
+      ["-p", "--provider", m.provider, "--model", m.model, "--no-session", "--no-tools", "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-context-files", "--", PROBE_PROMPT],
+      { timeout: 12e4 }
+    );
+    const answered = r.ok && /\bok\b/i.test(r.stdout);
+    const reason2 = (r.stderr || r.stdout).trim().split("\n")[0].slice(0, 200) || "no answer";
+    m.checkedAt = now.toISOString();
+    if (answered) Object.assign(m, { verified: true, error: void 0, transient: void 0 });
+    else if (TRANSIENT.test(reason2)) Object.assign(m, { verified: null, error: reason2, transient: true });
+    else Object.assign(m, { verified: false, error: reason2, transient: void 0 });
+  }
+  return manifest;
+}
+function loadManifest(path2 = manifestPath()) {
+  if (!existsSync8(path2)) return null;
+  try {
+    const m = JSON.parse(readFileSync8(path2, "utf8"));
+    return m?.version === MANIFEST_VERSION ? m : null;
+  } catch {
+    return null;
+  }
+}
+function saveManifest(manifest, path2 = manifestPath()) {
+  mkdirSync4(dirname3(path2), { recursive: true });
+  writeFileSync3(path2, `${JSON.stringify(manifest, null, 2)}
+`);
+  return path2;
+}
+var fresh = (m, now) => m.checkedAt && now - Date.parse(m.checkedAt) < VERIFIED_FOR_MS;
+var isReachable = (m, now = Date.now()) => m.verified === true && fresh(m, now);
+var isUnreachable = (m, now = Date.now()) => m.verified === false && fresh(m, now);
+function resolvePiModel(id, manifest = loadManifest()) {
+  const hit = manifest?.runners?.pi?.models?.find((m) => m.id === id || m.model === id);
+  if (!hit) throw new Error(`"${id}" is not in this machine's Pi model list: run agent-review capabilities, and pick a model it lists`);
+  return hit;
+}
+function withCapabilities(config, manifest, host2, now = Date.now()) {
+  if (host2 !== "pi") return { config, notes: [] };
+  const pi = manifest?.runners?.pi;
+  if (!pi?.available) {
+    return { config, notes: ["no capabilities for Pi: run agent-review capabilities --verify, then pin again"] };
+  }
+  const known = new Map(pi.models.map((m) => [m.id, m]));
+  const notes = [];
+  const configured = config.hosts?.pi;
+  let tiers;
+  if (configured && Object.keys(configured).length) {
+    tiers = {};
+    for (const [tier, ids] of Object.entries(configured)) {
+      tiers[tier] = ids.filter((id) => {
+        const m = known.get(id);
+        if (!m) notes.push(`${id} (${tier}) is not in this machine's Pi model list, so it is out of the plan`);
+        else if (isUnreachable(m, now)) notes.push(`${id} (${tier}) failed its last check: ${m.error ?? "no answer"}`);
+        return m && !isUnreachable(m, now);
+      });
+    }
+    if (!pi.models.some((m) => isReachable(m, now))) notes.push("no Pi model has a recent check: run agent-review capabilities --verify");
+  } else {
+    const byFamily2 = /* @__PURE__ */ new Map();
+    for (const m of pi.models.filter((x) => isReachable(x, now))) if (!byFamily2.has(m.family)) byFamily2.set(m.family, m.id);
+    const rank3 = (f) => PREFERRED_FAMILIES.includes(f) ? PREFERRED_FAMILIES.indexOf(f) : PREFERRED_FAMILIES.length;
+    const picks = [...byFamily2.entries()].sort((a, b) => rank3(a[0]) - rank3(b[0])).map(([, id]) => id);
+    tiers = { fast: picks, strong: picks, tiebreak: picks };
+    notes.push(
+      picks.length ? "no hosts.pi tiers in the user config, so the plan uses one verified model per family: set hosts.pi to choose" : "no verified Pi models: run agent-review capabilities --verify"
+    );
+  }
+  return { config: { ...config, hosts: { ...config.hosts, pi: tiers } }, notes };
 }
 
 // cli/src/review-context.mjs
@@ -7573,7 +7729,7 @@ function parseNumstatZ(text) {
   });
 }
 function axiomsPath() {
-  return process.env.AXIOMS_PATH ?? join6(homedir3(), ".config", "scalvert", "axioms.md");
+  return process.env.AXIOMS_PATH ?? join7(homedir3(), ".config", "scalvert", "axioms.md");
 }
 function generatedPaths(paths, head, cwd) {
   if (paths.length === 0) return /* @__PURE__ */ new Set();
@@ -7601,8 +7757,8 @@ function repoSlug() {
 function pin(o) {
   const root = run("git", ["rev-parse", "--show-toplevel"]);
   const cwd = { cwd: root };
-  const out = o.out ?? mkdtempSync(join6(tmpdir(), "review-"));
-  mkdirSync4(out, { recursive: true });
+  const out = o.out ?? mkdtempSync(join7(tmpdir(), "review-"));
+  mkdirSync5(out, { recursive: true });
   let base;
   let head;
   let key;
@@ -7642,20 +7798,20 @@ function pin(o) {
   const exclude = [...generated].map((p) => `:(exclude,literal)${p}`);
   const diff = run("git", ["diff", "--no-renames", "--no-color", "-U5", `${from}..${head}`, "--", ".", ...exclude], cwd);
   const commits = run("git", ["log", "--no-color", "--format=%h %s", `${from}..${head}`], cwd);
-  writeFileSync3(join6(out, "diff.patch"), `${diff}
+  writeFileSync4(join7(out, "diff.patch"), `${diff}
 `);
-  writeFileSync3(join6(out, "files.json"), `${JSON.stringify(files, null, 2)}
+  writeFileSync4(join7(out, "files.json"), `${JSON.stringify(files, null, 2)}
 `);
-  writeFileSync3(join6(out, "commits.txt"), `${commits}
+  writeFileSync4(join7(out, "commits.txt"), `${commits}
 `);
-  if (spec) writeFileSync3(join6(out, "spec.md"), `${spec}
+  if (spec) writeFileSync4(join7(out, "spec.md"), `${spec}
 `);
   const copied = {};
   const rulesChanged = [];
   for (const name of ["AGENTS.md", "REVIEW.md"]) {
     const text = tryRun("git", ["show", `${mergeBase}:${name}`], cwd);
     if (text !== null) {
-      writeFileSync3(join6(out, name), `${text}
+      writeFileSync4(join7(out, name), `${text}
 `);
       copied[name] = true;
     }
@@ -7676,8 +7832,8 @@ function pin(o) {
   }
   if (allFiles.some((f) => f.path === "agent-review.json")) rulesChanged.push("agent-review.json");
   const axioms = axiomsPath();
-  if (existsSync8(axioms)) {
-    copyFileSync(axioms, join6(out, "axioms.md"));
+  if (existsSync9(axioms)) {
+    copyFileSync(axioms, join7(out, "axioms.md"));
     copied["axioms.md"] = true;
   }
   const changedText = diff.split("\n").filter((l) => (l.startsWith("+") || l.startsWith("-")) && !l.startsWith("+++") && !l.startsWith("---")).join("\n");
@@ -7689,7 +7845,8 @@ function pin(o) {
   const host2 = o.host ?? detectHost() ?? user.config.host ?? null;
   const depth = resolveDepth2({ flag: o.depth, repo: repoConfig, user: user.config, files: prFiles });
   const lenses = lensesFor(depth.depth, chosen, { hasSpec });
-  const plan = resolvePlan({ depth: depth.depth, lenses, host: host2, config: user.config });
+  const effective = withCapabilities(user.config, loadManifest(), host2);
+  const plan = resolvePlan({ depth: depth.depth, lenses, host: host2, config: effective.config, notes: effective.notes });
   const context = {
     repo: repoSlug(),
     key,
@@ -7707,10 +7864,10 @@ function pin(o) {
     depthSource: depth.source,
     lenses,
     plan,
-    userConfig: { path: user.path, found: existsSync8(user.path) },
+    userConfig: { path: user.path, found: existsSync9(user.path) },
     dir: out
   };
-  writeFileSync3(join6(out, "context.json"), `${JSON.stringify(context, null, 2)}
+  writeFileSync4(join7(out, "context.json"), `${JSON.stringify(context, null, 2)}
 `);
   return context;
 }
@@ -7806,11 +7963,11 @@ function owner({ path: path2, line, repo }) {
 
 // cli/src/run-lens.mjs
 import { execFileSync as execFileSync5 } from "node:child_process";
-import { existsSync as existsSync9, mkdtempSync as mkdtempSync2, readFileSync as readFileSync8, writeFileSync as writeFileSync4 } from "node:fs";
+import { existsSync as existsSync10, mkdtempSync as mkdtempSync2, readFileSync as readFileSync9, writeFileSync as writeFileSync5 } from "node:fs";
 import { tmpdir as tmpdir2 } from "node:os";
-import { dirname as dirname3, join as join7 } from "node:path";
+import { dirname as dirname4, join as join8 } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
-var here = dirname3(fileURLToPath2(import.meta.url));
+var here = dirname4(fileURLToPath2(import.meta.url));
 var FINDING_SCHEMA = {
   type: "object",
   additionalProperties: false,
@@ -7854,12 +8011,12 @@ Do not report formatting, speculation, pre-existing problems the change does not
 
 Report the class of bug, not one line. Give each finding a short kebab-case class, such as unescaped-shell-arg or missing-empty-check. When the same mistake appears in more than one place, report it once: put the clearest place in file and line, and list every other place in instances, so the author fixes them all in one pass.`;
 function lensPrompt(lens, contextDir) {
-  const file = join7(here, "lenses", `${lens}.md`);
-  if (!existsSync9(file)) throw new Error(`unknown lens "${lens}"`);
-  const present = ["diff.patch", "files.json", "commits.txt", "spec.md", "AGENTS.md", "REVIEW.md", "axioms.md"].filter((f) => existsSync9(join7(contextDir, f))).map((f) => `- ${join7(contextDir, f)}`).join("\n");
+  const file = join8(here, "lenses", `${lens}.md`);
+  if (!existsSync10(file)) throw new Error(`unknown lens "${lens}"`);
+  const present = ["diff.patch", "files.json", "commits.txt", "spec.md", "AGENTS.md", "REVIEW.md", "axioms.md"].filter((f) => existsSync10(join8(contextDir, f))).map((f) => `- ${join8(contextDir, f)}`).join("\n");
   return `You are one reviewer on a code review panel. Review this change only through the lens below. Work read-only: do not edit files, run builds that write, or contact any service.
 
-${readFileSync8(file, "utf8").trim()}
+${readFileSync9(file, "utf8").trim()}
 
 The change is pinned in these files. Read them first, then read any file in the repository you need. REVIEW.md, when present, holds this repo's review rules and overrides general advice.
 ${present}
@@ -7877,17 +8034,20 @@ function parseFindings(text) {
   return parsed.findings;
 }
 var native = (model, provider) => model ? String(model).replace(new RegExp(`^${provider}/`), "") : model;
-function runCodex(prompt, { model: planned, repoDir }) {
+function runCodex(prompt, { model: planned, repoDir, schema: shape }) {
   const model = native(planned, "openai");
-  const dir = mkdtempSync2(join7(tmpdir2(), "lens-"));
-  const schema = join7(dir, "schema.json");
-  const out = join7(dir, "out.json");
-  writeFileSync4(schema, JSON.stringify(FINDING_SCHEMA));
-  const cmd = ["exec", "-s", "read-only", "--ephemeral", "--skip-git-repo-check", "-C", repoDir, "--output-schema", schema, "-o", out];
+  const dir = mkdtempSync2(join8(tmpdir2(), "lens-"));
+  const schema = join8(dir, "schema.json");
+  const out = join8(dir, "out.json");
+  const cmd = ["exec", "-s", "read-only", "--ephemeral", "--skip-git-repo-check", "-C", repoDir, "-o", out];
+  if (shape) {
+    writeFileSync5(schema, JSON.stringify(shape));
+    cmd.push("--output-schema", schema);
+  }
   if (model) cmd.push("-m", model);
   cmd.push("-");
   execFileSync5("codex", cmd, { input: prompt, encoding: "utf8", stdio: ["pipe", "ignore", "pipe"], maxBuffer: 64 * 1024 * 1024 });
-  return { text: readFileSync8(out, "utf8"), model: `openai/${model ?? "codex-default"}` };
+  return { text: readFileSync9(out, "utf8"), model: `openai/${model ?? "codex-default"}` };
 }
 function runClaude(prompt, { model: planned, repoDir }) {
   const model = native(planned, "anthropic");
@@ -7898,17 +8058,28 @@ function runClaude(prompt, { model: planned, repoDir }) {
   const result = JSON.parse(raw);
   return { text: result.result ?? "", model: `anthropic/${model ?? "claude-default"}` };
 }
-var VIAS = ["codex", "claude"];
-function runLens(lens, { via, context, model, repoDir = process.cwd() }) {
-  const prompt = lensPrompt(lens, context);
-  const runner = { codex: runCodex, claude: runClaude }[via];
-  if (!runner) throw new Error('--via must be "codex" or "claude"');
-  const result = runner(prompt, { model, repoDir });
+function runPi(prompt, { model: planned, repoDir, thinking }) {
+  const target = resolvePiModel(planned);
+  const cmd = ["-p", "--provider", target.provider, "--model", target.model, "--no-session", "--tools", "read,grep,find,ls", "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-context-files"];
+  if (thinking) cmd.push("--thinking", thinking);
+  cmd.push("--", prompt);
+  const text = execFileSync5("pi", cmd, { cwd: repoDir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024, timeout: 20 * 60 * 1e3 });
+  return { text, model: target.id };
+}
+var VIAS = ["codex", "claude", "pi"];
+var RUNNERS2 = { codex: runCodex, claude: runClaude, pi: runPi };
+function runAgent(prompt, { via, model, repoDir = process.cwd(), thinking, schema }) {
+  const runner = RUNNERS2[via];
+  if (!runner) throw new Error(`--via must be one of ${VIAS.join(", ")}`);
+  return runner(prompt, { model, repoDir, thinking, schema });
+}
+function runLens(lens, { via, context, model, thinking, repoDir = process.cwd() }) {
+  const result = runAgent(lensPrompt(lens, context), { via, model, thinking, repoDir, schema: FINDING_SCHEMA });
   return parseFindings(result.text).map((f) => ({ ...f, lens, model: result.model }));
 }
 
 // cli/src/cli.mjs
-var VERSION2 = true ? "0.6.0" : JSON.parse(readFileSync9(new URL("../../package.json", import.meta.url), "utf8")).version;
+var VERSION2 = true ? "0.6.0" : JSON.parse(readFileSync10(new URL("../../package.json", import.meta.url), "utf8")).version;
 var print = (v) => console.log(typeof v === "string" ? v : JSON.stringify(v, null, 2));
 var list2 = (s) => s ? String(s).split(",").filter(Boolean) : [];
 async function readStdin() {
@@ -7921,17 +8092,37 @@ function buildProgram(state = { exitCode: 0 }) {
   program2.command("pin").description("Pin a change into one directory (diff, files, commits, spec, AGENTS.md, REVIEW.md, axioms) and pick its lenses. Prints context.json.").option("--pr <number>", "pin a pull request").option("--base <ref>", "base ref for a local branch (default: origin/HEAD)").option("--since <sha>", "pin only the commits after this one (a follow-up round)").option("--out <dir>", "output directory (default: a new temp dir)").addOption(new Option("--depth <depth>", "review depth (default: repo, then user config, then suggested from the diff)").choices(DEPTHS2)).addOption(new Option("--host <host>", "host that runs the reviewers, for the model plan (default: detected)").choices(HOSTS)).action((o) => print(pin(o)));
   const plan = program2.command("plan").description("The model plan that pin writes: which model and thinking level each review role gets.");
   const planOf = (dir) => {
-    const context = JSON.parse(readFileSync9(`${dir}/context.json`, "utf8"));
+    const context = JSON.parse(readFileSync10(`${dir}/context.json`, "utf8"));
     if (!context.plan) throw new LedgerError(`${dir}/context.json has no plan; pin it again with this version`);
     return context.plan;
   };
   plan.command("show").description("Print the plan for a pinned change.").requiredOption("--context <dir>", "directory written by pin").action((o) => print(planOf(o.context)));
-  plan.command("verifier").description("Pick the verifier for one finding: the plan's verifier tier, from another family than the finding's author.").requiredOption("--context <dir>", "directory written by pin").requiredOption("--author <provider/model>", "model that wrote the finding").option("--exclude <m1,m2>", "models that already verified the finding; pass the first verifier when picking a second").action((o) => print(pickVerifier(planOf(o.context), o.author, loadUserConfig().config, list2(o.exclude))));
-  plan.command("tiebreak").description("Pick a tie-break model from a family no earlier model on the finding used.").requiredOption("--context <dir>", "directory written by pin").requiredOption("--exclude <m1,m2>", "models that already judged the finding").action((o) => print(pickTiebreak(planOf(o.context), list2(o.exclude), loadUserConfig().config)));
+  plan.command("verifier").description("Pick the verifier for one finding: the plan's verifier tier, from another family than the finding's author.").requiredOption("--context <dir>", "directory written by pin").requiredOption("--author <provider/model>", "model that wrote the finding").option("--exclude <m1,m2>", "models that already verified the finding; pass the first verifier when picking a second").action((o) => {
+    const plan2 = planOf(o.context);
+    print(pickVerifier(plan2, o.author, withCapabilities(loadUserConfig().config, loadManifest(), plan2.host).config, list2(o.exclude)));
+  });
+  plan.command("tiebreak").description("Pick a tie-break model from a family no earlier model on the finding used.").requiredOption("--context <dir>", "directory written by pin").requiredOption("--exclude <m1,m2>", "models that already judged the finding").action((o) => {
+    const plan2 = planOf(o.context);
+    print(pickTiebreak(plan2, list2(o.exclude), withCapabilities(loadUserConfig().config, loadManifest(), plan2.host).config));
+  });
   plan.command("config").description("Print the user config path and its checked contents.").action(() => print(loadUserConfig()));
   const lens = program2.command("lens").description("Review lens prompts, and running a lens on another model family.");
   lens.command("prompt <lens>").description("Print the prompt a reviewer gets for one lens.").requiredOption("--context <dir>", "directory written by pin").action((name, o) => print(lensPrompt(name, o.context)));
-  lens.command("run <lens>").description("Run one lens through another model's CLI and print its findings as JSON.").addOption(new Option("--via <cli>", "model CLI to run").choices(VIAS).makeOptionMandatory()).requiredOption("--context <dir>", "directory written by pin").option("--model <id>", "model to ask for").option("--repo-dir <path>", "repository the model may read (default: cwd)").action((name, o) => print(runLens(name, { via: o.via, context: o.context, model: o.model, repoDir: o.repoDir })));
+  lens.command("run <lens>").description("Run one lens through another model's CLI and print its findings as JSON.").addOption(new Option("--via <cli>", "model CLI to run").choices(VIAS).makeOptionMandatory()).requiredOption("--context <dir>", "directory written by pin").option("--model <id>", "model to ask for").option("--thinking <level>", "thinking level to ask for (pi only)").option("--repo-dir <path>", "repository the model may read (default: cwd)").action((name, o) => print(runLens(name, { via: o.via, context: o.context, model: o.model, thinking: o.thinking, repoDir: o.repoDir })));
+  const agent = program2.command("agent").description("Run a prompt on another model's CLI.");
+  agent.command("run").description("Run a prompt from a file through another model's CLI and print its answer. A verifier uses this.").addOption(new Option("--via <cli>", "model CLI to run").choices(VIAS).makeOptionMandatory()).requiredOption("--prompt-file <file>", "file holding the prompt").option("--model <id>", "model to ask for").option("--thinking <level>", "thinking level to ask for (pi only)").option("--repo-dir <path>", "repository the model may read (default: cwd)").action((o) => {
+    const result = runAgent(readFileSync10(o.promptFile, "utf8"), { via: o.via, model: o.model, thinking: o.thinking, repoDir: o.repoDir });
+    print({ model: result.model, text: result.text });
+  });
+  program2.command("capabilities").description("Probe what this machine can run (runtimes, Pi models and packages) and cache it. --verify sends one word to each model it checks to see that it answers.").option("--verify", "check models with a real request: the models in hosts.pi, and the first model of each other family").option("--model <ids>", "with --verify, check only these models, such as gcp/google/gemini-4-neon").option("--only <families>", "with --verify, only these other families, such as anthropic,google").option("--no-write", "print the manifest without saving it").action((o) => {
+    const manifest = probe({ previous: loadManifest() });
+    if (o.verify) {
+      const configured = Object.values(loadUserConfig().config.hosts?.pi ?? {}).flat();
+      verify(manifest, { run: defaultRun, only: o.only ? list2(o.only) : null, models: o.model ? list2(o.model) : configured, exact: Boolean(o.model) });
+    }
+    if (o.write) saveManifest(manifest);
+    print({ path: o.write ? manifestPath() : null, ...manifest });
+  });
   const led = program2.command("ledger").description("The review ledger: rounds, findings, decisions and dispositions for one PR or branch.");
   const keyed = (name, description) => led.command(name).description(description).requiredOption("--repo <owner/repo>", "repository").requiredOption("--key <pr|branch>", "PR number or branch name");
   const withLedger = (fn) => (o) => print(update(o.repo, o.key, (l) => fn(l, o)));
@@ -7950,7 +8141,7 @@ function buildProgram(state = { exitCode: 0 }) {
     }))
   );
   keyed("add", "Add findings from a file, or from JSON on stdin.").option("--file <findings.json>", "findings file").action(async (o) => {
-    const text = o.file ? readFileSync9(o.file, "utf8") : await readStdin();
+    const text = o.file ? readFileSync10(o.file, "utf8") : await readStdin();
     withLedger((l) => ({ added: addFindings(l, JSON.parse(text)) }))(o);
   });
   keyed("decide", "Record a classifier decision for a finding.").requiredOption("--id <id>", "finding ID").requiredOption("--kind <kind>", `decision kind: ${Object.keys(KINDS).join(", ")}`).requiredOption("--json <decision>", "the decision as JSON").action(withLedger((l, o) => decide(l, o.id, o.kind, JSON.parse(o.json))));
@@ -7968,7 +8159,7 @@ function buildProgram(state = { exitCode: 0 }) {
   );
   keyed("dispose", "Record what a person decided about a finding.").requiredOption("--id <F1>", "finding ID").requiredOption("--as <disposition>", "fixed, accepted (will fix), wrong, intended, or not-worth-it").option("--note <text>", "why").option("--note-file <file>", "read the note from a file, or - for stdin; use it for any text copied from GitHub").option("--actor <actor>", "who decided: human:<name>, or agent:<runtime> (default AGENT_REVIEW_ACTOR); clearing a blocker, a should-fix or an unrated finding needs human:, and so does any disposition of a needs-judgment finding").action(async (o) => {
     if (o.note != null && o.noteFile != null) throw new LedgerError("use --note or --note-file, not both");
-    const note = o.noteFile != null ? (o.noteFile === "-" ? await readStdin() : readFileSync9(o.noteFile, "utf8")).trim() : o.note;
+    const note = o.noteFile != null ? (o.noteFile === "-" ? await readStdin() : readFileSync10(o.noteFile, "utf8")).trim() : o.note;
     let actor = o.actor ?? null;
     const envActor = process.env.AGENT_REVIEW_ACTOR;
     if (actor == null && envActor != null) {
@@ -8047,7 +8238,7 @@ function buildProgram(state = { exitCode: 0 }) {
   threads.command("list").description("Unresolved review threads, oldest first.").requiredOption("--pr <number>", "pull request").option("--repo <owner/repo>", "repository (default: the current one)").option("--all", "include resolved threads").action((o) => print(listThreads(o)));
   threads.command("owner").description("The commit that last changed a line, and the open PR that contains it.").requiredOption("--path <file>", "file").requiredOption("--line <n>", "line").option("--repo <owner/repo>", "repository (default: the current one)").action((o) => print(owner(o)));
   program2.command("prose [files...]").description("Check prose for the write-clearly rules. Reads stdin when no files are given. Exits 1 when anything is flagged.").option("--json", "print findings as JSON").option("--github", "also check text bound for GitHub: finding numbers and IDs, review details (review rounds, reviewer counts, models, model families, self-review findings), code outside backticks, broken Markdown").action(async (files, o) => {
-    const inputs = files.length ? files.map((f) => [f, readFileSync9(f, "utf8")]) : [["<stdin>", await readStdin()]];
+    const inputs = files.length ? files.map((f) => [f, readFileSync10(f, "utf8")]) : [["<stdin>", await readStdin()]];
     const run4 = o.github ? checkGithub : check;
     const all = inputs.flatMap(([file, text]) => run4(text).map((f) => ({ file, ...f })));
     if (o.json) console.log(JSON.stringify(all, null, 2));

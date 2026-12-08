@@ -4,10 +4,13 @@
 //
 //   --via codex    codex exec, read-only sandbox, strict output schema
 //   --via claude   claude -p in plan mode (reads, never writes)
+//   --via pi       pi -p with read-only tools and no extensions, on a model
+//                  from this machine's capabilities (agent-review capabilities)
 //
 // Usage:
 //   agent-review lens prompt <lens> --context <dir>
-//   agent-review lens run <lens> --via codex|claude --context <dir> [--model <id>] [--repo-dir <path>]
+//   agent-review lens run <lens> --via codex|claude|pi --context <dir> [--model <id>] [--thinking <level>] [--repo-dir <path>]
+//   agent-review agent run --via codex|claude|pi --prompt-file <file> [--model <id>] [--thinking <level>] [--repo-dir <path>]
 //
 // The prompt is the same one the host agent's own subagents get, so the two
 // passes differ only in the model.
@@ -17,6 +20,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { resolvePiModel } from "./capabilities.mjs";
 
 // lenses/ sits next to this file in the source tree and next to the bundle
 // in the built plugin.
@@ -97,13 +101,16 @@ export function parseFindings(text) {
 // The plan's model IDs are provider/model; each CLI wants its own name.
 const native = (model, provider) => (model ? String(model).replace(new RegExp(`^${provider}/`), "") : model);
 
-function runCodex(prompt, { model: planned, repoDir }) {
+function runCodex(prompt, { model: planned, repoDir, schema: shape }) {
   const model = native(planned, "openai");
   const dir = mkdtempSync(join(tmpdir(), "lens-"));
   const schema = join(dir, "schema.json");
   const out = join(dir, "out.json");
-  writeFileSync(schema, JSON.stringify(FINDING_SCHEMA));
-  const cmd = ["exec", "-s", "read-only", "--ephemeral", "--skip-git-repo-check", "-C", repoDir, "--output-schema", schema, "-o", out];
+  const cmd = ["exec", "-s", "read-only", "--ephemeral", "--skip-git-repo-check", "-C", repoDir, "-o", out];
+  if (shape) {
+    writeFileSync(schema, JSON.stringify(shape));
+    cmd.push("--output-schema", schema);
+  }
   if (model) cmd.push("-m", model);
   cmd.push("-");
   execFileSync("codex", cmd, { input: prompt, encoding: "utf8", stdio: ["pipe", "ignore", "pipe"], maxBuffer: 64 * 1024 * 1024 });
@@ -120,14 +127,33 @@ function runClaude(prompt, { model: planned, repoDir }) {
   return { text: result.result ?? "", model: `anthropic/${model ?? "claude-default"}` };
 }
 
-export const VIAS = ["codex", "claude"];
+// Pi has no output schema, so the prompt's JSON instruction is all that shapes
+// the answer. Tools are read, grep, find and ls only, and extensions, skills
+// and context files are off, so the reviewer cannot write, recurse into the
+// review skills, or see more than the pinned directory and the repository.
+function runPi(prompt, { model: planned, repoDir, thinking }) {
+  const target = resolvePiModel(planned);
+  const cmd = ["-p", "--provider", target.provider, "--model", target.model, "--no-session", "--tools", "read,grep,find,ls", "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-context-files"];
+  if (thinking) cmd.push("--thinking", thinking);
+  cmd.push("--", prompt);
+  const text = execFileSync("pi", cmd, { cwd: repoDir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024, timeout: 20 * 60 * 1000 });
+  return { text, model: target.id };
+}
+
+export const VIAS = ["codex", "claude", "pi"];
+const RUNNERS = { codex: runCodex, claude: runClaude, pi: runPi };
+
+// Runs a prompt on another model's CLI and returns its text and the model's
+// ID as the ledger records it. The verifier step uses this directly.
+export function runAgent(prompt, { via, model, repoDir = process.cwd(), thinking, schema }) {
+  const runner = RUNNERS[via];
+  if (!runner) throw new Error(`--via must be one of ${VIAS.join(", ")}`);
+  return runner(prompt, { model, repoDir, thinking, schema });
+}
 
 // Runs one lens on another model family and returns its findings, each tagged
 // with the lens and the model that produced it.
-export function runLens(lens, { via, context, model, repoDir = process.cwd() }) {
-  const prompt = lensPrompt(lens, context);
-  const runner = { codex: runCodex, claude: runClaude }[via];
-  if (!runner) throw new Error('--via must be "codex" or "claude"');
-  const result = runner(prompt, { model, repoDir });
+export function runLens(lens, { via, context, model, thinking, repoDir = process.cwd() }) {
+  const result = runAgent(lensPrompt(lens, context), { via, model, thinking, repoDir, schema: FINDING_SCHEMA });
   return parseFindings(result.text).map((f) => ({ ...f, lens, model: result.model }));
 }

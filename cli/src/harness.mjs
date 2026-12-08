@@ -18,7 +18,7 @@
 
 import { listReviews, openReview } from "agent-review";
 import { cliStateRoot, main as harnessMain } from "agent-review/cli";
-import { LedgerError, SECTION_ORDER, allInstances, family, foundBy, load as loadLegacy, openFindings, placement, possibleRepeats, recurrences, roundFamilies } from "./review-ledger.mjs";
+import { LedgerError, SECTION_ORDER, allInstances, family, foundBy, toHarnessModel, load as loadLegacy, openFindings, placement, possibleRepeats, recurrences, roundFamilies } from "./review-ledger.mjs";
 
 // Top-level commands that belong to the harness.
 export const HARNESS_COMMANDS = {
@@ -44,9 +44,18 @@ function value(args, flag) {
 }
 
 // Only a family the skills know better than the harness is passed: a known
-// model behind a gateway. Anything else, the harness infers the same way.
+// model behind a gateway. Anything else, the harness infers the same way. The
+// family is read from the model as given, then the model is rewritten into a
+// form the harness accepts (see toHarnessModel).
 export function withFamilies(args) {
-  const out = [...args];
+  const out = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    const flag = Object.keys(FAMILY_FLAGS).find((f) => a === f || a.startsWith(`${f}=`));
+    if (!flag) out.push(a);
+    else if (a === flag) out.push(a, toHarnessModel(args[++i]));
+    else out.push(`${flag}=${toHarnessModel(a.slice(flag.length + 1))}`);
+  }
   for (const [modelFlag, familyFlag] of Object.entries(FAMILY_FLAGS)) {
     const model = value(args, modelFlag);
     if (model && value(args, familyFlag) === undefined) {
