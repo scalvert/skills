@@ -59,6 +59,16 @@ export function buildProgram(state = { exitCode: 0 }) {
     if (!context.plan) throw new ledger.LedgerError(`${dir}/context.json has no plan; pin it again with this version`);
     return context.plan;
   };
+  // The pinned plan can name a model that has failed a check since the pin, so
+  // its verifier and tie-break models are narrowed again to what is reachable now.
+  const reachablePlan = (dir) => {
+    const plan = planOf(dir);
+    const { config } = withCapabilities(loadUserConfig().config, loadManifest(), plan.host);
+    if (plan.host !== "pi") return { plan, config };
+    const ok = new Set(Object.values(config.hosts?.pi ?? {}).flat());
+    const keep = (models) => models.filter((m) => ok.has(m));
+    return { plan: { ...plan, verifier: { ...plan.verifier, models: keep(plan.verifier.models) }, tiebreak: { ...plan.tiebreak, models: keep(plan.tiebreak.models) } }, config };
+  };
   plan
     .command("show")
     .description("Print the plan for a pinned change.")
@@ -71,8 +81,8 @@ export function buildProgram(state = { exitCode: 0 }) {
     .requiredOption("--author <provider/model>", "model that wrote the finding")
     .option("--exclude <m1,m2>", "models that already verified the finding; pass the first verifier when picking a second")
     .action((o) => {
-      const plan = planOf(o.context);
-      print(pickVerifier(plan, o.author, withCapabilities(loadUserConfig().config, loadManifest(), plan.host).config, list(o.exclude)));
+      const { plan, config } = reachablePlan(o.context);
+      print(pickVerifier(plan, o.author, config, list(o.exclude)));
     });
   plan
     .command("tiebreak")
@@ -80,8 +90,8 @@ export function buildProgram(state = { exitCode: 0 }) {
     .requiredOption("--context <dir>", "directory written by pin")
     .requiredOption("--exclude <m1,m2>", "models that already judged the finding")
     .action((o) => {
-      const plan = planOf(o.context);
-      print(pickTiebreak(plan, list(o.exclude), withCapabilities(loadUserConfig().config, loadManifest(), plan.host).config));
+      const { plan, config } = reachablePlan(o.context);
+      print(pickTiebreak(plan, list(o.exclude), config));
     });
   plan
     .command("config")

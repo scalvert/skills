@@ -9,7 +9,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { family } from "../cli/src/review-ledger.mjs";
 import { isReachable, parsePiModels, parsePiPackages, probe, resolvePiModel, verify, withCapabilities } from "../cli/src/capabilities.mjs";
-import { resolvePlan } from "../cli/src/review-plan.mjs";
+import { checkUserConfig, resolvePlan } from "../cli/src/review-plan.mjs";
+import { checkModel } from "../cli/src/review-ledger.mjs";
 
 const CLI = new URL("../shared/scalvert/scripts/agent-review.mjs", import.meta.url).pathname;
 
@@ -267,4 +268,102 @@ test("agent run --via pi: sends the prompt file and returns the model's text", (
   });
   assert.deepEqual(JSON.parse(out), { model: "azure/anthropic/claude-opus-5-5", text: '{"label":"confirmed"}' });
   assert.ok(readFileSync(log, "utf8").includes("Verify this finding."));
+});
+
+test("verify: a request that times out is not a verdict, even when the error is not in the output", () => {
+  const m = manifestOf([entry("a/x", "anthropic")]);
+  verify(m, { run: () => ({ ok: false, stdout: "", stderr: "", error: "ETIMEDOUT" }), now: new Date(NOW) });
+  const [x] = m.runners.pi.models;
+  assert.deepEqual([x.verified, x.transient, x.error], [null, true, "ETIMEDOUT"]);
+});
+
+test("verify: only limits which other families are checked", () => {
+  const calls = [];
+  const run = (bin, args) => (calls.push(args[args.indexOf("--model") + 1]), { ok: true, stdout: "ok", stderr: "" });
+  const m = manifestOf([entry("a/x", "anthropic"), entry("b/y", "openai"), entry("c/z", "google")]);
+  verify(m, { run, only: ["google"] });
+  assert.deepEqual(calls, ["c/z"]);
+});
+
+test("verify: a model named with --model that Pi does not list is an error, not a silent skip", () => {
+  const m = manifestOf([entry("a/x", "anthropic")]);
+  assert.throws(() => verify(m, { run: () => ({ ok: true, stdout: "ok", stderr: "" }), models: ["a/typo"], exact: true }), /not in this machine's Pi model list: a\/typo/);
+  assert.throws(() => cli(["capabilities", "--verify", "--model", "gcp/google/typo"]), (e) => /not in this machine's Pi model list/.test(e.stderr));
+});
+
+test("probe: a failed model listing keeps the earlier list and its checks, and says so", () => {
+  const previous = manifestOf([entry("a/x", "anthropic", { verified: true, checkedAt: recent })]);
+  const run = (bin, args) => (args[0] === "--list-models" ? { ok: false, stdout: "", stderr: "", error: "ETIMEDOUT" } : { ok: true, stdout: "1.8.0", stderr: "" });
+  const m = probe({ run, previous, now: new Date(NOW) });
+  assert.equal(m.runners.pi.models[0].verified, true);
+  assert.equal(m.runners.pi.listError, "ETIMEDOUT");
+  const out = withCapabilities({ hosts: { pi: { strong: ["a/x"] } } }, m, "pi", NOW);
+  assert.deepEqual(out.config.hosts.pi.strong, ["a/x"], "the configured model stays in the plan");
+  assert.match(out.notes[0], /listing failed \(ETIMEDOUT\)/);
+});
+
+test("probe: a failed check keeps its reason across a later listing", () => {
+  const previous = manifestOf([entry("nv/m", "anthropic", { verified: false, checkedAt: recent, error: "403 forbidden" })]);
+  previous.runners.pi.models[0].provider = "nv-inference-hub";
+  const run = (bin, args) => (args[0] === "--list-models" ? { ok: true, stdout: "nv-inference-hub  nv/m  200K  64K  yes  yes\n", stderr: "" } : { ok: true, stdout: "1.8.0", stderr: "" });
+  const [m] = probe({ run, previous, now: new Date(NOW) }).runners.pi.models;
+  assert.deepEqual([m.verified, m.error], [false, "403 forbidden"]);
+});
+
+test("resolvePiModel and lens run --via pi: a missing --model says so", () => {
+  assert.throws(() => resolvePiModel(undefined, manifestOf([entry("a/x", "anthropic")])), /--via pi needs --model/);
+  const root = mkdtempSync(join(tmpdir(), "ctx-"));
+  assert.throws(() => cli(["lens", "run", "correctness", "--via", "pi", "--context", root], { models: [entry("a/x", "anthropic")] }), (e) => /--via pi needs --model/.test(e.stderr));
+});
+
+test("plan verifier and plan tiebreak on Pi: the plan is narrowed to what this machine can reach", () => {
+  const root = mkdtempSync(join(tmpdir(), "plan-"));
+  const ctx = join(root, "ctx");
+  mkdirSync(ctx);
+  const config = join(root, "config.json");
+  writeFileSync(config, JSON.stringify({ hosts: { pi: { strong: ["azure/anthropic/claude-opus-5-5", "azure/openai/gpt-6.1-sol", "gcp/google/gemini-4-neon"], tiebreak: ["gcp/google/gemini-4-neon"] } } }));
+  const plan = resolvePlan({ depth: "standard", lenses: ["correctness"], host: "pi", config: JSON.parse(readFileSync(config, "utf8")) });
+  writeFileSync(join(ctx, "context.json"), JSON.stringify({ plan }));
+  const models = [
+    entry("azure/anthropic/claude-opus-5-5", "anthropic", { verified: true, checkedAt: new Date().toISOString() }),
+    entry("azure/openai/gpt-6.1-sol", "openai", { verified: false, checkedAt: new Date().toISOString(), error: "403" }),
+    entry("gcp/google/gemini-4-neon", "google", { verified: true, checkedAt: new Date().toISOString() }),
+  ];
+  const env = { AGENT_REVIEWS_CONFIG: config };
+  const { out } = cli(["plan", "verifier", "--context", ctx, "--author", "azure/anthropic/claude-opus-5-5"], { models, env });
+  assert.equal(JSON.parse(out).model, "gcp/google/gemini-4-neon", "the OpenAI model failed its check, so it is skipped");
+  const tie = cli(["plan", "tiebreak", "--context", ctx, "--exclude", "azure/anthropic/claude-opus-5-5"], { models, env });
+  assert.equal(JSON.parse(tie.out).model, "gcp/google/gemini-4-neon");
+});
+
+test("the pi host and gateway model IDs pass the config and ledger checks", () => {
+  assert.doesNotThrow(() => checkUserConfig({ hosts: { pi: { strong: ["azure/anthropic/claude-opus-5-5", "gcp/google/gemini-4-neon"] } } }));
+  assert.throws(() => checkUserConfig({ hosts: { pi: { strong: ["opus"] } } }), /provider\/model/);
+  assert.doesNotThrow(() => checkModel("azure/anthropic/claude-opus-5-5"));
+  assert.throws(() => checkModel("azure//claude"), /provider\/model/);
+  assert.equal(resolvePlan({ depth: "standard", lenses: ["correctness"], host: "pi", config: { hosts: { pi: { strong: ["azure/anthropic/claude-opus-5-5"] } } } }).host, "pi");
+});
+
+test("lens run and agent run --via codex: the output schema is passed for a lens and left off for an agent run", () => {
+  const root = mkdtempSync(join(tmpdir(), "codex-"));
+  const bin = join(root, "bin");
+  mkdirSync(bin);
+  const log = join(root, "log");
+  writeFileSync(
+    join(bin, "codex"),
+    `#!/bin/sh
+echo "$@" >> "$STUB_LOG"
+while [ $# -gt 0 ]; do [ "$1" = "-o" ] && out="$2"; shift; done
+printf '%s' '{"findings":[]}' > "$out"
+`,
+  );
+  chmodSync(join(bin, "codex"), 0o755);
+  const prompt = join(root, "prompt.md");
+  writeFileSync(prompt, "p");
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, STUB_LOG: log };
+  execFileSync("node", [CLI, "lens", "run", "correctness", "--via", "codex", "--context", root, "--repo-dir", root], { env, cwd: root, encoding: "utf8" });
+  execFileSync("node", [CLI, "agent", "run", "--via", "codex", "--prompt-file", prompt, "--repo-dir", root], { env, cwd: root, encoding: "utf8" });
+  const [lens, agent] = readFileSync(log, "utf8").trim().split("\n");
+  assert.ok(lens.includes("--output-schema"));
+  assert.ok(!agent.includes("--output-schema"));
 });

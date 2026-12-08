@@ -7568,7 +7568,7 @@ function manifestPath() {
 }
 function defaultRun(bin, args, { timeout = 2e4, cwd } = {}) {
   const r = spawnSync(bin, args, { encoding: "utf8", timeout, cwd, maxBuffer: 16 * 1024 * 1024 });
-  return { ok: r.status === 0 && !r.error, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
+  return { ok: r.status === 0 && !r.error, stdout: r.stdout ?? "", stderr: r.stderr ?? "", error: r.error ? r.error.code ?? r.error.message : void 0 };
 }
 function parsePiModels(text) {
   const rows = [];
@@ -7591,14 +7591,21 @@ function probe({ env = process.env, run: run4 = defaultRun, previous = null, now
     runners[bin] = v.ok ? { available: true, version: v.stdout.trim().split("\n")[0] } : { available: false };
   }
   if (runners.pi.available) {
-    const kept = new Map((previous?.runners?.pi?.models ?? []).map((m) => [m.id, m]));
+    const earlier = previous?.runners?.pi?.models ?? [];
+    const kept = new Map(earlier.map((m) => [m.id, m]));
     const listed = run4("pi", ["--list-models"]);
-    runners.pi.models = parsePiModels(`${listed.stdout}
-${listed.stderr}`).map((e) => {
-      const id = planId(e);
-      const old = kept.get(id);
-      return { id, provider: e.provider, model: e.model, family: family(id), verified: old?.verified ?? null, checkedAt: old?.checkedAt ?? null };
-    });
+    const rows = parsePiModels(`${listed.stdout}
+${listed.stderr}`);
+    if (listed.ok && rows.length) {
+      runners.pi.models = rows.map((e) => {
+        const id = planId(e);
+        const old = kept.get(id);
+        return { id, provider: e.provider, model: e.model, family: family(id), verified: old?.verified ?? null, checkedAt: old?.checkedAt ?? null, error: old?.error, transient: old?.transient };
+      });
+    } else {
+      runners.pi.models = earlier;
+      runners.pi.listError = listed.error ?? ((listed.stderr || listed.stdout).trim().split("\n")[0].slice(0, 200) || "no models listed");
+    }
     runners.pi.packages = parsePiPackages(run4("pi", ["list"]).stdout);
   }
   return { version: MANIFEST_VERSION, generatedAt: now.toISOString(), runners };
@@ -7607,6 +7614,8 @@ var TRANSIENT = /\b(429|5\d\d)\b|throttl|capacity|rate limit|timed out|ETIMEDOUT
 function verify(manifest, { run: run4 = defaultRun, now = /* @__PURE__ */ new Date(), only = null, models: wanted = [], exact = false } = {}) {
   const all = manifest.runners.pi?.models ?? [];
   const targets = all.filter((m) => wanted.includes(m.id));
+  const missing = wanted.filter((id) => !all.some((m) => m.id === id));
+  if (exact && missing.length) throw new Error(`not in this machine's Pi model list: ${missing.join(", ")}`);
   const covered = new Set(targets.map((m) => m.family));
   if (!exact) {
     for (const m of all) {
@@ -7622,7 +7631,7 @@ function verify(manifest, { run: run4 = defaultRun, now = /* @__PURE__ */ new Da
       { timeout: 12e4 }
     );
     const answered = r.ok && /\bok\b/i.test(r.stdout);
-    const reason2 = (r.stderr || r.stdout).trim().split("\n")[0].slice(0, 200) || "no answer";
+    const reason2 = (r.error || r.stderr || r.stdout).trim().split("\n")[0].slice(0, 200) || "no answer";
     m.checkedAt = now.toISOString();
     if (answered) Object.assign(m, { verified: true, error: void 0, transient: void 0 });
     else if (TRANSIENT.test(reason2)) Object.assign(m, { verified: null, error: reason2, transient: true });
@@ -7649,6 +7658,7 @@ var fresh = (m, now) => m.checkedAt && now - Date.parse(m.checkedAt) < VERIFIED_
 var isReachable = (m, now = Date.now()) => m.verified === true && fresh(m, now);
 var isUnreachable = (m, now = Date.now()) => m.verified === false && fresh(m, now);
 function resolvePiModel(id, manifest = loadManifest()) {
+  if (!id) throw new Error("--via pi needs --model: pick one from agent-review capabilities");
   const hit = manifest?.runners?.pi?.models?.find((m) => m.id === id || m.model === id);
   if (!hit) throw new Error(`"${id}" is not in this machine's Pi model list: run agent-review capabilities, and pick a model it lists`);
   return hit;
@@ -7660,7 +7670,7 @@ function withCapabilities(config, manifest, host2, now = Date.now()) {
     return { config, notes: ["no capabilities for Pi: run agent-review capabilities --verify, then pin again"] };
   }
   const known = new Map(pi.models.map((m) => [m.id, m]));
-  const notes = [];
+  const notes = pi.listError ? [`the last Pi model listing failed (${pi.listError}), so this is the earlier list`] : [];
   const configured = config.hosts?.pi;
   let tiers;
   if (configured && Object.keys(configured).length) {
@@ -8096,14 +8106,22 @@ function buildProgram(state = { exitCode: 0 }) {
     if (!context.plan) throw new LedgerError(`${dir}/context.json has no plan; pin it again with this version`);
     return context.plan;
   };
+  const reachablePlan = (dir) => {
+    const plan2 = planOf(dir);
+    const { config } = withCapabilities(loadUserConfig().config, loadManifest(), plan2.host);
+    if (plan2.host !== "pi") return { plan: plan2, config };
+    const ok = new Set(Object.values(config.hosts?.pi ?? {}).flat());
+    const keep = (models) => models.filter((m) => ok.has(m));
+    return { plan: { ...plan2, verifier: { ...plan2.verifier, models: keep(plan2.verifier.models) }, tiebreak: { ...plan2.tiebreak, models: keep(plan2.tiebreak.models) } }, config };
+  };
   plan.command("show").description("Print the plan for a pinned change.").requiredOption("--context <dir>", "directory written by pin").action((o) => print(planOf(o.context)));
   plan.command("verifier").description("Pick the verifier for one finding: the plan's verifier tier, from another family than the finding's author.").requiredOption("--context <dir>", "directory written by pin").requiredOption("--author <provider/model>", "model that wrote the finding").option("--exclude <m1,m2>", "models that already verified the finding; pass the first verifier when picking a second").action((o) => {
-    const plan2 = planOf(o.context);
-    print(pickVerifier(plan2, o.author, withCapabilities(loadUserConfig().config, loadManifest(), plan2.host).config, list2(o.exclude)));
+    const { plan: plan2, config } = reachablePlan(o.context);
+    print(pickVerifier(plan2, o.author, config, list2(o.exclude)));
   });
   plan.command("tiebreak").description("Pick a tie-break model from a family no earlier model on the finding used.").requiredOption("--context <dir>", "directory written by pin").requiredOption("--exclude <m1,m2>", "models that already judged the finding").action((o) => {
-    const plan2 = planOf(o.context);
-    print(pickTiebreak(plan2, list2(o.exclude), withCapabilities(loadUserConfig().config, loadManifest(), plan2.host).config));
+    const { plan: plan2, config } = reachablePlan(o.context);
+    print(pickTiebreak(plan2, list2(o.exclude), config));
   });
   plan.command("config").description("Print the user config path and its checked contents.").action(() => print(loadUserConfig()));
   const lens = program2.command("lens").description("Review lens prompts, and running a lens on another model family.");

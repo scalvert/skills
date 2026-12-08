@@ -33,7 +33,7 @@ export function manifestPath() {
 
 export function defaultRun(bin, args, { timeout = 20_000, cwd } = {}) {
   const r = spawnSync(bin, args, { encoding: "utf8", timeout, cwd, maxBuffer: 16 * 1024 * 1024 });
-  return { ok: r.status === 0 && !r.error, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
+  return { ok: r.status === 0 && !r.error, stdout: r.stdout ?? "", stderr: r.stderr ?? "", error: r.error ? (r.error.code ?? r.error.message) : undefined };
 }
 
 // `pi --list-models` prints a table: provider, model, context, max-out,
@@ -69,13 +69,22 @@ export function probe({ env = process.env, run = defaultRun, previous = null, no
     runners[bin] = v.ok ? { available: true, version: v.stdout.trim().split("\n")[0] } : { available: false };
   }
   if (runners.pi.available) {
-    const kept = new Map((previous?.runners?.pi?.models ?? []).map((m) => [m.id, m]));
+    const earlier = previous?.runners?.pi?.models ?? [];
+    const kept = new Map(earlier.map((m) => [m.id, m]));
     const listed = run("pi", ["--list-models"]);
-    runners.pi.models = parsePiModels(`${listed.stdout}\n${listed.stderr}`).map((e) => {
-      const id = planId(e);
-      const old = kept.get(id);
-      return { id, provider: e.provider, model: e.model, family: family(id), verified: old?.verified ?? null, checkedAt: old?.checkedAt ?? null };
-    });
+    const rows = parsePiModels(`${listed.stdout}\n${listed.stderr}`);
+    if (listed.ok && rows.length) {
+      runners.pi.models = rows.map((e) => {
+        const id = planId(e);
+        const old = kept.get(id);
+        return { id, provider: e.provider, model: e.model, family: family(id), verified: old?.verified ?? null, checkedAt: old?.checkedAt ?? null, error: old?.error, transient: old?.transient };
+      });
+    } else {
+      // A failed listing says nothing about what the machine has, so the last
+      // good list and its checks stay rather than being replaced by nothing.
+      runners.pi.models = earlier;
+      runners.pi.listError = listed.error ?? ((listed.stderr || listed.stdout).trim().split("\n")[0].slice(0, 200) || "no models listed");
+    }
     runners.pi.packages = parsePiPackages(run("pi", ["list"]).stdout);
   }
   return { version: MANIFEST_VERSION, generatedAt: now.toISOString(), runners };
@@ -93,6 +102,8 @@ const TRANSIENT = /\b(429|5\d\d)\b|throttl|capacity|rate limit|timed out|ETIMEDO
 export function verify(manifest, { run = defaultRun, now = new Date(), only = null, models: wanted = [], exact = false } = {}) {
   const all = manifest.runners.pi?.models ?? [];
   const targets = all.filter((m) => wanted.includes(m.id));
+  const missing = wanted.filter((id) => !all.some((m) => m.id === id));
+  if (exact && missing.length) throw new Error(`not in this machine's Pi model list: ${missing.join(", ")}`);
   const covered = new Set(targets.map((m) => m.family));
   if (!exact) {
     for (const m of all) {
@@ -108,7 +119,7 @@ export function verify(manifest, { run = defaultRun, now = new Date(), only = nu
       { timeout: 120_000 },
     );
     const answered = r.ok && /\bok\b/i.test(r.stdout);
-    const reason = (r.stderr || r.stdout).trim().split("\n")[0].slice(0, 200) || "no answer";
+    const reason = (r.error || r.stderr || r.stdout).trim().split("\n")[0].slice(0, 200) || "no answer";
     m.checkedAt = now.toISOString();
     if (answered) Object.assign(m, { verified: true, error: undefined, transient: undefined });
     else if (TRANSIENT.test(reason)) Object.assign(m, { verified: null, error: reason, transient: true });
@@ -141,6 +152,7 @@ export const isUnreachable = (m, now = Date.now()) => m.verified === false && fr
 // model name it takes. Throws when the ID is not in this machine's Pi list,
 // so a plan that names a model this machine lacks fails before any request.
 export function resolvePiModel(id, manifest = loadManifest()) {
+  if (!id) throw new Error("--via pi needs --model: pick one from agent-review capabilities");
   const hit = manifest?.runners?.pi?.models?.find((m) => m.id === id || m.model === id);
   if (!hit) throw new Error(`"${id}" is not in this machine's Pi model list: run agent-review capabilities, and pick a model it lists`);
   return hit;
@@ -156,7 +168,7 @@ export function withCapabilities(config, manifest, host, now = Date.now()) {
     return { config, notes: ["no capabilities for Pi: run agent-review capabilities --verify, then pin again"] };
   }
   const known = new Map(pi.models.map((m) => [m.id, m]));
-  const notes = [];
+  const notes = pi.listError ? [`the last Pi model listing failed (${pi.listError}), so this is the earlier list`] : [];
   const configured = config.hosts?.pi;
   let tiers;
   if (configured && Object.keys(configured).length) {
