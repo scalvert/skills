@@ -8089,7 +8089,7 @@ function runLens(lens, { via, context, model, thinking, repoDir = process.cwd() 
 }
 
 // cli/src/cli.mjs
-var VERSION2 = true ? "0.6.0" : JSON.parse(readFileSync10(new URL("../../package.json", import.meta.url), "utf8")).version;
+var VERSION2 = true ? "0.7.0" : JSON.parse(readFileSync10(new URL("../../package.json", import.meta.url), "utf8")).version;
 var print = (v) => console.log(typeof v === "string" ? v : JSON.stringify(v, null, 2));
 var list2 = (s) => s ? String(s).split(",").filter(Boolean) : [];
 async function readStdin() {
