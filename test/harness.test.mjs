@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { withFamilies } from "../cli/src/harness.mjs";
+import { family, fromHarnessModel, toHarnessModel } from "../cli/src/review-ledger.mjs";
 
 const CLI = new URL("../shared/scalvert/scripts/agent-review.mjs", import.meta.url).pathname;
 // Model IDs as Tau gives them: one gateway, two families.
@@ -349,4 +350,23 @@ test("review --help lists the harness's commands under the names they have here,
   assert.match(r.stdout, /review start/);
   assert.match(r.stdout, /^\s+review policy/m);
   assert.doesNotMatch(r.stdout, /^\s+policy check/m);
+});
+
+test("Hub model IDs reach the harness as vendor/model@route, with the family read from the Hub ID", () => {
+  assert.deepEqual(withFamilies(["review", "run", "--model", "azure/anthropic/claude-opus-5-5"]), ["review", "run", "--model", "anthropic/claude-opus-5-5@azure", "--family", "anthropic"]);
+  assert.deepEqual(withFamilies(["review", "decide", "--verifier-model=gcp/google/gemini-4-neon"]), ["review", "decide", "--verifier-model=google/gemini-4-neon@gcp", "--verifier-family", "google"]);
+  assert.deepEqual(withFamilies(["review", "run", "--model", "nvidia/zai-org/glm-5.3"]), ["review", "run", "--model", "zai-org/glm-5.3@nvidia", "--family", "zhipu"]);
+  assert.deepEqual(withFamilies(["review", "run", "--model", "anthropic/opus"]), ["review", "run", "--model", "anthropic/opus"], "a one-slash ID is untouched");
+  assert.deepEqual(withFamilies(["review", "run", "--model", "glean/GPT6_1_SOL"]), ["review", "run", "--model", "glean/GPT6_1_SOL", "--family", "openai"]);
+});
+
+test("toHarnessModel and fromHarnessModel round-trip, and family reads either form", () => {
+  for (const id of ["azure/anthropic/claude-opus-5-5", "aws/anthropic/bedrock-claude-sonnet-5-5", "gcp/google/gemini-4-neon", "nvidia/zai-org/glm-5.3", "azure/openai/gpt-6.1-sol", "openai/openai/gpt-6.2-sol", "xai/xai/grok-4.7"]) {
+    const encoded = toHarnessModel(id);
+    assert.match(encoded, /^[\w.-]+\/[\w.:@-]+$/, `${id} fits the harness's one-slash form`);
+    assert.equal(fromHarnessModel(encoded), id);
+    assert.equal(family(encoded), family(id), `${id} keeps its family when encoded`);
+  }
+  assert.equal(toHarnessModel("openai/openai/gpt-6.2-sol"), "openai/gpt-6.2-sol@openai");
+  assert.equal(toHarnessModel("someroute/vendor/model"), "someroute/vendor/model", "an unknown route is left alone rather than guessed");
 });

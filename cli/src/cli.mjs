@@ -15,7 +15,8 @@ import { pin } from "./review-context.mjs";
 import { DEPTHS, HOSTS, loadUserConfig, pickTiebreak, pickVerifier } from "./review-plan.mjs";
 import * as ledger from "./review-ledger.mjs";
 import { listThreads, owner } from "./review-threads.mjs";
-import { VIAS, lensPrompt, runLens } from "./run-lens.mjs";
+import { VIAS, lensPrompt, runAgent, runLens } from "./run-lens.mjs";
+import { defaultRun, loadManifest, manifestPath, probe, saveManifest, verify, withCapabilities } from "./capabilities.mjs";
 
 // The build defines __AGENT_REVIEW_VERSION__; from source, read package.json.
 /* global __AGENT_REVIEW_VERSION__ */
@@ -58,6 +59,16 @@ export function buildProgram(state = { exitCode: 0 }) {
     if (!context.plan) throw new ledger.LedgerError(`${dir}/context.json has no plan; pin it again with this version`);
     return context.plan;
   };
+  // The pinned plan can name a model that has failed a check since the pin, so
+  // its verifier and tie-break models are narrowed again to what is reachable now.
+  const reachablePlan = (dir) => {
+    const plan = planOf(dir);
+    const { config } = withCapabilities(loadUserConfig().config, loadManifest(), plan.host);
+    if (plan.host !== "pi") return { plan, config };
+    const ok = new Set(Object.values(config.hosts?.pi ?? {}).flat());
+    const keep = (models) => models.filter((m) => ok.has(m));
+    return { plan: { ...plan, verifier: { ...plan.verifier, models: keep(plan.verifier.models) }, tiebreak: { ...plan.tiebreak, models: keep(plan.tiebreak.models) } }, config };
+  };
   plan
     .command("show")
     .description("Print the plan for a pinned change.")
@@ -69,13 +80,19 @@ export function buildProgram(state = { exitCode: 0 }) {
     .requiredOption("--context <dir>", "directory written by pin")
     .requiredOption("--author <provider/model>", "model that wrote the finding")
     .option("--exclude <m1,m2>", "models that already verified the finding; pass the first verifier when picking a second")
-    .action((o) => print(pickVerifier(planOf(o.context), o.author, loadUserConfig().config, list(o.exclude))));
+    .action((o) => {
+      const { plan, config } = reachablePlan(o.context);
+      print(pickVerifier(plan, o.author, config, list(o.exclude)));
+    });
   plan
     .command("tiebreak")
     .description("Pick a tie-break model from a family no earlier model on the finding used.")
     .requiredOption("--context <dir>", "directory written by pin")
     .requiredOption("--exclude <m1,m2>", "models that already judged the finding")
-    .action((o) => print(pickTiebreak(planOf(o.context), list(o.exclude), loadUserConfig().config)));
+    .action((o) => {
+      const { plan, config } = reachablePlan(o.context);
+      print(pickTiebreak(plan, list(o.exclude), config));
+    });
   plan
     .command("config")
     .description("Print the user config path and its checked contents.")
@@ -93,8 +110,40 @@ export function buildProgram(state = { exitCode: 0 }) {
     .addOption(new Option("--via <cli>", "model CLI to run").choices(VIAS).makeOptionMandatory())
     .requiredOption("--context <dir>", "directory written by pin")
     .option("--model <id>", "model to ask for")
+    .option("--thinking <level>", "thinking level to ask for (pi only)")
     .option("--repo-dir <path>", "repository the model may read (default: cwd)")
-    .action((name, o) => print(runLens(name, { via: o.via, context: o.context, model: o.model, repoDir: o.repoDir })));
+    .action((name, o) => print(runLens(name, { via: o.via, context: o.context, model: o.model, thinking: o.thinking, repoDir: o.repoDir })));
+
+  const agent = program.command("agent").description("Run a prompt on another model's CLI.");
+  agent
+    .command("run")
+    .description("Run a prompt from a file through another model's CLI and print its answer. A verifier uses this.")
+    .addOption(new Option("--via <cli>", "model CLI to run").choices(VIAS).makeOptionMandatory())
+    .requiredOption("--prompt-file <file>", "file holding the prompt")
+    .option("--model <id>", "model to ask for")
+    .option("--thinking <level>", "thinking level to ask for (pi only)")
+    .option("--repo-dir <path>", "repository the model may read (default: cwd)")
+    .action((o) => {
+      const result = runAgent(readFileSync(o.promptFile, "utf8"), { via: o.via, model: o.model, thinking: o.thinking, repoDir: o.repoDir });
+      print({ model: result.model, text: result.text });
+    });
+
+  program
+    .command("capabilities")
+    .description("Probe what this machine can run (runtimes, Pi models and packages) and cache it. --verify sends one word to each model it checks to see that it answers.")
+    .option("--verify", "check models with a real request: the models in hosts.pi, and the first model of each other family")
+    .option("--model <ids>", "with --verify, check only these models, such as gcp/google/gemini-4-neon")
+    .option("--only <families>", "with --verify, only these other families, such as anthropic,google")
+    .option("--no-write", "print the manifest without saving it")
+    .action((o) => {
+      const manifest = probe({ previous: loadManifest() });
+      if (o.verify) {
+        const configured = Object.values(loadUserConfig().config.hosts?.pi ?? {}).flat();
+        verify(manifest, { run: defaultRun, only: o.only ? list(o.only) : null, models: o.model ? list(o.model) : configured, exact: Boolean(o.model) });
+      }
+      if (o.write) saveManifest(manifest);
+      print({ path: o.write ? manifestPath() : null, ...manifest });
+    });
 
   const led = program.command("ledger").description("The review ledger: rounds, findings, decisions and dispositions for one PR or branch.");
   const keyed = (name, description) =>
