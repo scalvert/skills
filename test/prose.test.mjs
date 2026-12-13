@@ -142,14 +142,21 @@ test("flags watch words only when different ones share a paragraph", () => {
 });
 
 test("leaves ordinary technical prose alone", () => {
+  // Each example is its own paragraph, so the parataxis rule reads them as
+  // separate texts rather than one run of short sentences.
   const clean = [
     "## [Unreleased]",
     "",
     "Removes the host from the URL while preserving everything else.",
+    "",
     "The lock ensures one writer at a time. Use the [API key](https://example.com/key) to sign in.",
+    "",
     "It's not supported on Windows. No changes are needed.",
+    "",
     "If there is no token, no request is sent. No token, no request is sent.",
+    "",
     "With no config file, no output is written.",
+    "",
     "Call insert_row to add data, or use paste_buffer.",
     "",
     "The worker keeps",
@@ -166,4 +173,31 @@ test("words inside other words do not match", () => {
   assert.deepEqual(check("The underscored_name and showcaseItem are identifiers. Fostering is flagged."), [
     { line: 1, rule: 'phrase "fostering"', excerpt: "The underscored_name and showcaseItem are identifiers. Fostering is flagged." },
   ]);
+});
+
+test("flags parataxis: a short contrast pair", () => {
+  for (const text of [
+    "pa2 is well tested and well instrumented. Very little stops a new problem from merging.",
+    "The release flow checks a release candidate carefully. Nothing checks the `main` it is cut from.",
+  ]) {
+    assert.ok(rules(text).includes("short contrast pair"), `expected a flag for: ${text}`);
+  }
+});
+
+test("flags parataxis: a run of short sentences", () => {
+  assert.ok(rules("It shipped. Nobody noticed. The tests caught it.").includes("run of short sentences"));
+  assert.ok(rules("- **Quote little.** Show the line. Do not paste it.").includes("run of short sentences"));
+});
+
+test("passes connected prose", () => {
+  for (const text of [
+    "pa2 is well tested and instrumented, but the merge process still allows new problems through.",
+    "The cut takes the tip of main without reading its pipeline status. The accepted proposal says it should refuse a failing commit, so the gap is in the implementation.",
+    "- **CI first.** The first two tracks change CI and config only, and each check runs in report mode before it can block a merge.",
+    "| Short. | Cells. | Are. |",
+    "```\nShort. Code. Lines.\n```",
+  ]) {
+    const found = rules(text).filter((r) => r === "short contrast pair" || r === "run of short sentences");
+    assert.deepEqual(found, [], `unexpected flag for: ${text}`);
+  }
 });

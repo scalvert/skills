@@ -239,8 +239,78 @@ function isTitleCase(heading) {
   return capitalized.length === significant.length;
 }
 
-export function check(text) {
+// Parataxis: short declarative sentences set side by side, leaving the reader
+// to guess how they relate ("X is tested. Nothing checks Y."). Generated text
+// does this to sound concise and emphatic; connected prose states the
+// relationship instead (because, although, so). Two shapes are flagged per
+// paragraph or list item: a run of short sentences, and a short pair whose
+// second sentence pivots on a contrast or negation.
+export const SHORT_SENTENCE_WORDS = 8;
+export const SHORT_RUN = 3;
+export const PAIR_SENTENCE_WORDS = 10;
+const PIVOT = /^(?:nothing|no one|nobody|none|not|never|but|yet|very little|little|few|only|still|instead|meanwhile)\b/i;
+
+function paragraphs(text) {
+  const lines = text.split(/\r?\n/);
+  const map = spanMap(lines);
+  const out = [];
+  let current = null;
+  const close = () => {
+    if (current) out.push(current);
+    current = null;
+  };
+  lines.forEach((line, i) => {
+    const heading = /^\s{0,3}#{1,6}\s/.test(line);
+    if (!map[i] || !line.trim() || heading || /^\s*\|/.test(line)) {
+      close();
+      return;
+    }
+    // A code span counts as one word, so "Run `npm test`." stays two words.
+    let prose = line;
+    for (const [s, e] of [...map[i].spans].reverse()) prose = prose.slice(0, s) + "code" + prose.slice(e);
+    const item = prose.match(/^\s{0,3}(?:[-*+]|\d+[.)])\s+(.*)$/);
+    if (item) {
+      close();
+      prose = item[1];
+    }
+    if (!current) current = { line: i + 1, text: "" };
+    current.text += ` ${prose}`;
+  });
+  close();
+  return out;
+}
+
+const words = (sentence) => sentence.replace(/[*_]/g, "").split(/\s+/).filter((w) => /[A-Za-z0-9]/.test(w)).length;
+
+export function parataxis(text) {
   const findings = [];
+  for (const { line, text: para } of paragraphs(text)) {
+    const sentences = para
+      .trim()
+      .split(/(?<=[.!?]["')\]*_”’]*)\s+(?=["'(*_“‘]*[A-Z0-9])/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const sizes = sentences.map(words);
+    let flagged = false;
+    for (let k = 0; k + SHORT_RUN <= sizes.length && !flagged; k++) {
+      if (sizes.slice(k, k + SHORT_RUN).every((n) => n <= SHORT_SENTENCE_WORDS)) {
+        findings.push({ line, rule: "run of short sentences", excerpt: sentences.slice(k, k + SHORT_RUN).join(" ").slice(0, 80) });
+        flagged = true;
+      }
+    }
+    for (let k = 0; k + 1 < sizes.length && !flagged; k++) {
+      const second = sentences[k + 1].replace(/^[*_"'(“‘]+/, "");
+      if (sizes[k] <= PAIR_SENTENCE_WORDS && sizes[k + 1] <= PAIR_SENTENCE_WORDS && PIVOT.test(second)) {
+        findings.push({ line, rule: "short contrast pair", excerpt: `${sentences[k]} ${sentences[k + 1]}`.slice(0, 80) });
+        flagged = true;
+      }
+    }
+  }
+  return findings;
+}
+
+export function check(text) {
+  const findings = [...parataxis(text)];
   const add = (line, rule, excerpt) => findings.push({ line, rule, excerpt: excerpt.trim().slice(0, 80) });
   // Watch words seen in the current paragraph, flagged when it ends.
   let watched = [];

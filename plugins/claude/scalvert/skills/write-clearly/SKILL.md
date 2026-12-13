@@ -28,7 +28,7 @@ The goal is writing that is easy to understand on the first read and sounds like
 
 ## Clarity and plain language
 
-- Express one main idea per sentence.
+- Write in a natural, connected style. When two adjacent sentences carry one thought, join them, and state how they relate (because, although, so, which means) instead of setting them side by side. See "Parataxis" below.
 - Use concrete subjects and strong verbs. Name the actor.
 - Prefer active voice, present tense, and ordinary words. Use "is," "are," "has," and "can" when they are the clearest choice.
 - Remove filler such as "in order to," "due to the fact that," "it is important to note," and "has the ability to."
@@ -84,9 +84,21 @@ Fix the sentence, not the word. Each pattern usually marks an empty claim. Swapp
 - False ranges such as "from X to Y" when the endpoints are not on a meaningful scale.
 - Excessive synonym cycling, hedging, signposting such as "In this section, we will discuss," and meta-commentary.
 - Trailing negations such as "no guessing" or "no wasted motion" instead of a complete clause.
-- Staccato fragments and manufactured punchlines. Use a short sentence for emphasis only when it sounds natural.
-- A run of short sentences that are all about the same length. Current models write this way, so a sentence-length target is a ceiling, not a mold. Vary the length, and join two short sentences when they carry one idea.
+- Staccato fragments and manufactured punchlines.
+- A run of short sentences that are all about the same length. Current models write this way, so a sentence-length target is a ceiling, not a mold.
 - Aphorisms and abstract formulas that make an ordinary point sound profound.
+
+### Parataxis
+
+Generated text strings short declarative sentences together because they sound concise and emphatic, and it turns a messy relationship into a tidy contrast ("pa2 is well tested. Very little stops a new problem from merging."). The reader is left to guess whether the second sentence explains the first, contradicts it, or only adds drama, and the prose sounds more decisive than the evidence. Avoid it at all costs:
+
+- Avoid strings of short declarative sentences, sentence fragments, and punchy contrast formulas such as "X. Y." or "X. Nothing does Y."
+- Join adjacent sentences that express one thought.
+- Replace a vague pivot with the real relationship: because, although, so, or which means.
+- For each pair of neighboring sentences, ask whether the second explains the first, contradicts it, or merely sounds dramatic. If it only sounds dramatic, merge it or cut it.
+- Vary sentence length, and do not make the prose sound more decisive than the evidence.
+
+For example, "pa2 is well tested and instrumented, but the merge process still allows new problems through" states the relationship directly instead of relying on a punchy juxtaposition.
 
 ### Formatting
 
@@ -140,7 +152,7 @@ Run the mechanical rules on the draft. `<skill>` is the folder that holds this S
 node <skill>/scripts/agent-review.mjs prose draft.md      # or pipe text on stdin
 ```
 
-It flags em dashes, en dashes, double hyphens used as dashes, emoji, title-case headings, unfilled placeholders, and the AI phrases and sentence shapes above. It flags a cluster word only when two different ones share a paragraph. It cannot judge vague association, coverage instead of content, or a corrective framing without a fixed phrase, so check those yourself. Code blocks, inline code, URLs and block quotes are exempt. A flag is a prompt to rewrite the sentence, not to delete the word. Fix each flag or leave it on purpose for a stated reason, such as a quoted title.
+It flags em dashes, en dashes, double hyphens used as dashes, emoji, title-case headings, unfilled placeholders, the AI phrases and sentence shapes above, and parataxis: three or more short sentences in a row, or a short pair whose second sentence pivots on a contrast or negation ("Nothing", "Very little", "But"). It flags a cluster word only when two different ones share a paragraph. It cannot judge vague association, coverage instead of content, or a corrective framing without a fixed phrase, so check those yourself. Code blocks, inline code, URLs and block quotes are exempt. A flag is a prompt to rewrite the sentence, not to delete the word. Fix each flag or leave it on purpose for a stated reason, such as a quoted title.
 
 For text that will be posted to GitHub, such as a PR description, a review comment or a reply, add `--github`:
 
@@ -155,7 +167,7 @@ It also flags code outside backticks, escaped backticks, a review's finding numb
 Before returning the prose, confirm:
 
 - The first sentence gives the reader a useful starting point.
-- Each sentence has a clear subject and one main idea.
+- Each sentence has a clear subject, and neighboring sentences state how they relate instead of standing side by side.
 - The wording is plain without losing precision, and terms are used consistently.
 - The structure fits the audience and purpose.
 - The text contains no unsupported factual claims, filler, hype, AI-pattern phrasing, or meta-commentary.
