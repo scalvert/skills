@@ -22,6 +22,7 @@ Run the context command from the step above. It writes one directory with the di
 
 - When the user asks for a quick or a deep review, add `--depth quick` or `--depth deep` to the pin command.
 - On Codex, always pin with `--host codex`. A Codex session started from a Tau shell looks like Tau. Elsewhere, when `plan.host` is null, pin again with `--host tau` or `--host claude-code`.
+- On Pi, always pin with `--host pi`, because Pi sets the same session variable as Tau. The plan then comes from what this machine can reach. Run `node <skill>/scripts/agent-review.mjs capabilities --verify` once first. It lists Pi's models and sends one word to one model per family, which takes a few seconds per family. It saves the result for a day, so run it again when `plan.warnings` says there is no recent check or no verified model.
 - Before the panel runs, tell the user the depth and its source in one line, and pass on any `plan.warnings`.
 
 ### Start the round
@@ -51,7 +52,9 @@ The plan already spreads the reviewers across at least two model families. Run t
 - **Claude Code:** model IDs are `provider/model`. Start each `anthropic/` reviewer as a subagent, with the part after the slash as its model. Run each `openai/` reviewer with `node <skill>/scripts/agent-review.mjs lens run <lens> --via codex --model <model> --context <dir> --repo-dir <repo>`, passing the model as the plan gives it. `lens run` strips the provider for the CLI and records it once.
 - **Codex:** start each `openai/` reviewer as a subagent, and run each `anthropic/` reviewer with `lens run <lens> --via claude --model <model>`.
 
-Without a user config, the plan has no models. Then spread the lenses across at least two families yourself: give about half of them a model from another provider, and run correctness and one other lens on the second family.
+- **Pi:** run each reviewer as its own background shell job, `node <skill>/scripts/agent-review.mjs lens run <lens> --via pi --model <model> --thinking <thinking> --context <dir> --repo-dir <repo> > <findings file>`, with the model and thinking level from the plan, and `wait` for all of them. Each job starts a fresh read-only Pi session with no extensions and no skills, so it sees only the pinned directory and the repository. `lens run` prints each finding with its lens and model, so record that `model` as it is. A model that is not in Pi's list fails at once, before any request.
+
+Without a user config, the plan has no models. On Pi, the plan then uses one verified model per family, and says so in `plan.warnings`; set `hosts.pi` in the user config to choose the tiers. On other hosts, spread the lenses across at least two families yourself: give about half of them a model from another provider, and run correctness and one other lens on the second family.
 
 Wait for every reviewer to return before the next step, and do the same for verifiers. Never end your turn while a subagent is still running: in a non-interactive session, ending the turn ends the review.
 
@@ -85,7 +88,7 @@ Do not merge a new candidate into a finding from an earlier round, and do not dr
 
 ### Verify every finding
 
-A candidate is a claim, not a fact. For each primary candidate, start a fresh verifier: a subagent that did not write the finding, on a model from another family than its author. The harness refuses a decision from the author's own model or family. Get the model and its thinking level from `node <skill>/scripts/agent-review.mjs plan verifier --context <dir> --author <model of the finding>`. Give it the finding, the pinned directory, and the rubric from `node <skill>/scripts/agent-review.mjs rubric show finding-verification`. The verifier reads the code itself. It must show that the precondition can occur, and give the call path or a repro, before it answers `confirmed`. Record its answer:
+A candidate is a claim, not a fact. For each primary candidate, start a fresh verifier: a subagent that did not write the finding, on a model from another family than its author. The harness refuses a decision from the author's own model or family. Get the model and its thinking level from `node <skill>/scripts/agent-review.mjs plan verifier --context <dir> --author <model of the finding>`. Give it the finding, the pinned directory, and the rubric from `node <skill>/scripts/agent-review.mjs rubric show finding-verification`. The verifier reads the code itself. It must show that the precondition can occur, and give the call path or a repro, before it answers `confirmed`. On Pi, write the finding, the pinned directory's path and the rubric into a file, and run `node <skill>/scripts/agent-review.mjs agent run --via pi --model <verifier model> --thinking <thinking> --prompt-file <file> --repo-dir <repo>`. The answer is in its `text`. Record its answer:
 
 ```sh
 node <skill>/scripts/agent-review.mjs review decide --repo <repo> --key <key> --candidate 1 --kind finding-verification --label confirmed --probability 0.85 --rationale-file <file> --verifier-model <provider/model> --head <head> --actor <actor>

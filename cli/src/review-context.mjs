@@ -21,6 +21,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from 
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { parsePolicy } from "agent-review";
+import { loadManifest, withCapabilities } from "./capabilities.mjs";
 import { detectHost, HOSTS, lensesFor, loadUserConfig, resolveDepth, resolvePlan } from "./review-plan.mjs";
 
 const run = (cmd, args, opts = {}) =>
@@ -235,7 +236,8 @@ export function pin(o) {
   const host = o.host ?? detectHost() ?? user.config.host ?? null;
   const depth = resolveDepth({ flag: o.depth, repo: repoConfig, user: user.config, files: prFiles });
   const lenses = lensesFor(depth.depth, chosen, { hasSpec });
-  const plan = resolvePlan({ depth: depth.depth, lenses, host, config: user.config });
+  const effective = withCapabilities(user.config, loadManifest(), host);
+  const plan = resolvePlan({ depth: depth.depth, lenses, host, config: effective.config, notes: effective.notes });
 
   const context = {
     repo: repoSlug(),

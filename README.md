@@ -119,7 +119,7 @@ The depth comes from, first match wins: `--depth` or a request such as "do a qui
 { "review": { "depth": "standard", "deepPaths": ["src/auth/**", ".github/workflows/**"] } }
 ```
 
-Models are personal and host-specific, so they live in the user config at `~/.config/agent-reviews/config.json` (or `$AGENT_REVIEWS_CONFIG`), never in a repo. Model IDs are `provider/model`. On Claude Code, `anthropic/` models run as subagents and `openai/` models run through Codex:
+Models are personal and host-specific, so they live in the user config at `~/.config/agent-reviews/config.json` (or `$AGENT_REVIEWS_CONFIG`), never in a repo. Model IDs are `provider/model`, or `gateway/provider/model` for a gateway such as NVIDIA Inference Hub (`azure/anthropic/claude-opus-5-5`). On Claude Code, `anthropic/` models run as subagents and `openai/` models run through Codex:
 
 ```json
 {
@@ -133,7 +133,9 @@ Models are personal and host-specific, so they live in the user config at `~/.co
 }
 ```
 
-`tiebreak` is optional: list a third family when the host can run one. `pin` writes the resolved plan into `context.json`, and `agent-review plan show`, `plan verifier` and `plan tiebreak` read it. Without a user config, the plan has no models, and the agent picks them as before. The ledger records the depth of each round and the model behind each finding, so `ledger summary` shows noise and fixes by depth and by model.
+`tiebreak` is optional: list a third family when the host can run one. `pin` writes the resolved plan into `context.json`, and `agent-review plan show`, `plan verifier` and `plan tiebreak` read it. Without a user config, the plan has no models and the agent picks them, except on Pi, where the plan uses one verified model per family.
+
+On Pi, run `agent-review capabilities --verify` once, and again when your models change. It probes the runtimes on the machine (`pi`, `codex`, `claude`), lists the models Pi can reach and its packages, and sends one word to the models in `hosts.pi` and to the first model of each other family to see that they answer. The result is cached for a day in `~/.config/agent-reviews/capabilities.json` (or `$AGENT_REVIEWS_CAPABILITIES`). `--model <ids>` checks only the models you name, `--only <families>` limits the other families, and `--no-write` prints the manifest without saving it. `pin --host pi` then drops any configured model that Pi does not list or that failed its check, and says so in the plan's warnings. Reviewers run with `agent-review lens run <lens> --via pi --model <id>`, and verifiers with `agent-review agent run --via pi --model <id> --prompt-file <file>`; both take `--thinking <level>`. The ledger records the depth of each round and the model behind each finding, so `ledger summary` shows noise and fixes by depth and by model.
 
 A repo sets its review policy in `agent-review.json` at its root: the depth, paths that always get a deep review, the number of reviewers and model families, and the round cap. The harness reads it from the tip of the target branch, so a change cannot weaken its own review. See the harness's [policy reference](https://github.com/scalvert/agent-review/blob/main/docs/policy.md).
 

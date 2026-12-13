@@ -41,11 +41,11 @@ import { join } from "node:path";
 import { family } from "./review-ledger.mjs";
 
 export const DEPTHS = ["quick", "standard", "deep"];
-export const HOSTS = ["tau", "claude-code", "codex"];
+export const HOSTS = ["tau", "claude-code", "codex", "pi"];
 const TIERS = ["fast", "strong", "tiebreak"];
 // provider/model, as the ledger records models. A bare name such as "opus"
 // would count as its own family and make a one-family plan look cross-checked.
-const MODEL = /^[\w.-]+\/[\w.:@-]+$/;
+const MODEL = /^[\w.-]+(\/[\w.:@-]+)+$/;
 const STANDARD_MAX_LENSES = 6;
 
 export class PlanError extends Error {}
@@ -191,7 +191,9 @@ export function lensesFor(depth, chosen, { hasSpec = false } = {}) {
 
 // The innermost host wins: Claude Code started from a Tau shell inherits
 // PI_SESSION_ID, so CLAUDECODE is checked first. Codex sets no marker this
-// can rely on, so on Codex the skills pass --host codex.
+// can rely on, so on Codex the skills pass --host codex. Plain Pi sets
+// PI_SESSION_ID too, so a Pi session is detected as Tau here and the skills
+// pass --host pi.
 export function detectHost(env = process.env) {
   if (env.CLAUDECODE) return "claude-code";
   if (env.PI_SESSION_ID) return "tau";
@@ -208,10 +210,10 @@ const byFamily = (models) => {
   return [...groups.entries()];
 };
 
-export function resolvePlan({ depth, lenses, host, config = {} }) {
+export function resolvePlan({ depth, lenses, host, config = {}, notes = [] }) {
   const rules = DEPTH_RULES[depth];
   const tiers = (host && config.hosts?.[host]) || {};
-  const warnings = [];
+  const warnings = [...notes];
   const used = { fast: 0, strong: 0 };
   const reviewers = lenses.map((lens) => {
     const tier = rules.strongLenses === "all" || rules.strongLenses.includes(lens) ? "strong" : "fast";

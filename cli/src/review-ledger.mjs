@@ -381,7 +381,7 @@ export function dispose(ledger, id, as, note, { actor = null } = {}) {
 // Records that one reviewer ran, including runs that found nothing, so the
 // report can prove every chosen lens ran and which model families took part.
 const LENS_NAME = /^[a-z][a-z-]*$/;
-const MODEL_ID = /^[\w.-]+\/[\w.:@-]+$/;
+const MODEL_ID = /^[\w.-]+(\/[\w.:@-]+)+$/;
 
 export function checkModel(model, what = "model") {
   if (typeof model !== "string" || !MODEL_ID.test(model)) {
@@ -409,9 +409,11 @@ export function recordRun(ledger, { lens, model, findings = 0 }) {
 // Tau does with glean/CLAUDE_5_5_OPUS and glean/GPT6_1_SOL. For these, the
 // family comes from the model name, so Claude and GPT behind one gateway
 // still count as two families.
-const GATEWAYS = new Set(["glean", "openrouter", "bedrock", "vertex"]);
+// azure, aws, gcp and nvidia are NVIDIA Inference Hub's own prefixes, as in
+// azure/anthropic/claude-opus-5-5 or nvidia/zai-org/glm-5.3.
+const GATEWAYS = new Set(["glean", "openrouter", "bedrock", "vertex", "azure", "aws", "gcp", "nvidia"]);
 const NAMED_FAMILIES = [
-  [/^(anthropic[.:/-])?claude/i, "anthropic"],
+  [/^(anthropic[.:/-])?(bedrock-)?claude/i, "anthropic"],
   [/^(openai[.:/-])?(gpt|o\d|chatgpt|codex)/i, "openai"],
   [/^(google[.:/-])?gemini/i, "google"],
   [/^(x-?ai[.:/-])?grok/i, "xai"],
@@ -429,12 +431,36 @@ const NAMED_FAMILIES = [
 // Bedrock's region prefix (us., eu., apac., global.) is not part of the name.
 export function family(model) {
   if (!model) return null;
-  const [provider, ...rest] = String(model).split("/");
+  const [provider, ...rest] = String(fromHarnessModel(model)).split("/");
   const p = provider.toLowerCase();
   if (!GATEWAYS.has(p)) return p;
   const name = rest.join("/").replace(/^(us|eu|apac|ap|global)\./i, "");
-  const hit = NAMED_FAMILIES.find(([re]) => re.test(name));
+  // Hub IDs can nest the vendor, as in nvidia/zai-org/glm-5.3, so a family
+  // can match the whole name or only its last segment.
+  const last = name.split("/").at(-1);
+  const hit = NAMED_FAMILIES.find(([re]) => re.test(name) || re.test(last));
   return hit ? hit[1] : p;
+}
+
+// The review harness accepts only provider/model, one slash. A Hub ID such as
+// azure/anthropic/claude-opus-5-5 has two, so the harness records it as
+// vendor/model@route (anthropic/claude-opus-5-5@azure), which it accepts and
+// which keeps the vendor where the harness looks for a family.
+const ROUTES = ["azure", "aws", "gcp", "nvidia", "openai", "xai"];
+const ONE_SLASH = /^[\w.-]+\/[\w.:@-]+$/;
+const ENCODED = new RegExp(`^([\\w.-]+)/([\\w.:-]+)@(${ROUTES.join("|")})$`);
+
+export function toHarnessModel(model) {
+  const parts = String(model).split("/");
+  if (typeof model !== "string" || ONE_SLASH.test(model) || parts.length < 3 || !ROUTES.includes(parts[0])) return model;
+  const [route, vendor, ...rest] = parts;
+  return `${vendor}/${rest.join("-")}@${route}`;
+}
+
+// Undoes toHarnessModel for a model whose route and name are unambiguous.
+export function fromHarnessModel(model) {
+  const hit = String(model).match(ENCODED);
+  return hit ? `${hit[3]}/${hit[1]}/${hit[2]}` : model;
 }
 
 // Model families that reviewed or verified in a round.
