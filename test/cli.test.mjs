@@ -133,6 +133,10 @@ test("prose --executive exits 1 on leaked pointers and 0 on clean leadership pro
   assert.equal(bad.status, 1);
   assert.match(bad.stdout, /source path in executive prose: src\/api\/index\.ts/);
   assert.match(bad.stdout, /PR or MR reference in executive prose: !4992/);
+  const both = cli(["prose", "--github", "--executive"], { input: "Finding 2 in `src/api/index.ts`.\n" });
+  assert.equal(both.status, 1);
+  assert.match(both.stdout, /finding number: Finding 2/);
+  assert.match(both.stdout, /source path in executive prose: src\/api\/index\.ts/);
   const good = cli(["prose", "--executive"], { input: "Thirteen module pairs import each other bidirectionally on Node.js.\n" });
   assert.equal(good.status, 0, good.stdout);
 });

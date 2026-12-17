@@ -380,7 +380,22 @@ export function buildProgram(state = { exitCode: 0 }) {
     .option("--executive", "also check leadership prose, one-pagers and slides for leaked implementation pointers (source paths, issue keys, PR/MR numbers, commit SHAs)")
     .action(async (files, o) => {
       const inputs = files.length ? files.map((f) => [f, readFileSync(f, "utf8")]) : [["<stdin>", await readStdin()]];
-      const run = o.executive ? checkExecutive : o.github ? checkGithub : checkProse;
+      const run = (text) => {
+        if (o.github && o.executive) {
+          const seen = new Set();
+          return [...checkGithub(text), ...checkExecutive(text)]
+            .filter((f) => {
+              const k = `${f.line}\0${f.rule}\0${f.excerpt}`;
+              if (seen.has(k)) return false;
+              seen.add(k);
+              return true;
+            })
+            .sort((a, b) => a.line - b.line);
+        }
+        if (o.executive) return checkExecutive(text);
+        if (o.github) return checkGithub(text);
+        return checkProse(text);
+      };
       const all = inputs.flatMap(([file, text]) => run(text).map((f) => ({ file, ...f })));
       if (o.json) console.log(JSON.stringify(all, null, 2));
       else for (const f of all) console.log(`${f.file}:${f.line}: ${f.rule}: ${f.excerpt}`);

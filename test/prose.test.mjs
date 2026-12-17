@@ -160,6 +160,7 @@ test("leaves ordinary technical prose alone", () => {
     "",
     "The worker keeps",
     "no cache, no queue.",
+    "We use an event-driven architecture with a cloud-native approach and mobile-first approach.",
   ].join("\n");
   assert.deepEqual(check(clean), []);
 });
@@ -168,7 +169,7 @@ test("executive check flags leaked implementation pointers even in backticks", (
   const leaky = [
     "## Technical architecture",
     "",
-    "The change in `src/api/index.ts` and `global.css` fixed `PROJ-1234` in `!4992` (commit `d22a883e09`).",
+    "The change in `src/api/index.ts`, `./cli/src/check-prose.mjs`, `shared/scalvert/skills/write-clearly/SKILL.md`, `server/index.ts`, `.github/workflows/ci.yml`, `package.json`, and `global.css` fixed `PROJ-7` in `!9`, `scalvert/skills#123`, and commit `d22a883e09`.",
     "Feedback #10366 still fails.",
   ].join("\n");
   const found = checkExecutive(leaky).map((f) => f.rule);
@@ -181,12 +182,16 @@ test("executive check flags leaked implementation pointers even in backticks", (
   ]) {
     assert.ok(found.includes(expected), `expected ${expected}; got ${found.join(", ")}`);
   }
+  assert.equal(checkExecutive("Fixed in !9.").map((f) => f.rule).includes("PR or MR reference in executive prose"), true);
+  assert.equal(checkExecutive("See scalvert/skills#123.").map((f) => f.rule).includes("PR or MR reference in executive prose"), true);
+  assert.equal(checkExecutive("Tracked in #10366.").map((f) => f.rule).includes("PR or MR reference in executive prose"), true);
 
   const cleanExec = [
     "## Technical architecture",
     "",
     "Thirteen pairs of top-level modules import each other bidirectionally, and CI skips type-checking for the Desktop app.",
-    "The service runs on Node.js and Next.js. See [the migration][PROJ-123] and the [architecture plan](https://example.com/src/plan-1234).",
+    "The service runs on Node.js and Next.js using SHA-256, UTF-16, and TLS-13; step #1 is complete after COVID-19.",
+    "See [the migration][PROJ-123] and the [architecture plan](https://example.com/src/plan-1234).",
     "",
     "[PROJ-123]: https://example.com/docs/rollout.yml",
   ].join("\n");

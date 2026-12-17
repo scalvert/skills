@@ -158,7 +158,7 @@ For leadership summaries, one-pagers, and slides that should stay at the pattern
 node <skill>/scripts/agent-review.mjs prose --executive draft.md
 ```
 
-It also flags source file paths, issue keys (`PROJ-123`), PR or MR numbers (`!4992`, `#10366`), and commit SHAs even inside backticks, so those details stay in an evidence appendix instead of executive prose.
+It also flags source file paths, issue keys (`PROJ-123`), PR or MR numbers (`!9`, `owner/repo#123`, `#10366`), and commit SHAs even inside inline backticks (fenced code blocks and block quotes remain exempt), and combines cleanly with `--github` when both flags are passed.
 
 ## Final check
 
