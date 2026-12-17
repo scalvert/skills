@@ -3609,7 +3609,16 @@ var PATTERNS = [
   },
   // INSERT_SOURCE_URL_HERE. Matched on the original case, so that an
   // identifier such as insert_row is not a placeholder.
-  { rule: "placeholder", cased: true, re: /\b(?:INSERT|PASTE)_[A-Z0-9_]+\b/ }
+  { rule: "placeholder", cased: true, re: /\b(?:INSERT|PASTE)_[A-Z0-9_]+\b/ },
+  // Vague compound shorthand ("baseline-backed enforcement", "policy-driven approach"):
+  // narrow to vague business/process stems so established technical terms like
+  // "event-driven architecture" and "cloud-native approach" do not false-flag.
+  {
+    rule: "vague compound jargon",
+    re: /\b(?:baseline-backed|policy-driven|guardrail-driven|metric-driven|data-driven|outcome-driven|value-driven|ai-native|agent-first)\s+(?:enforcement|governance|approach|strategy|workflow|model|layer|guardrails?|checks?)\b/
+  },
+  // Defensive negations ("This is not a broken product", "This isn't a rewrite") plant the doubt they try to deny.
+  { rule: "defensive negation", re: /\bthis (?:is not|isn't) (?:a )?(?:broken|bad|rewrite|criticism|attack)\b/ }
 ];
 var escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 var phraseRe = (phrase) => new RegExp(`(^|[^a-z0-9_])${escapeRe(phrase)}([^a-z0-9_]|$)`);
@@ -3899,6 +3908,70 @@ function checkGithub(text) {
         if (covered.some(([s, e]) => start >= s && end <= e)) continue;
         covered.push([start, end]);
         add(n, `unformatted code (${kind})`, token);
+      }
+    }
+  });
+  return findings.sort((a, b) => a.line - b.line);
+}
+var NOT_ISSUE_KEY_PREFIX = /* @__PURE__ */ new Set([
+  "SHA",
+  "UTF",
+  "AES",
+  "RSA",
+  "TLS",
+  "ISO",
+  "RFC",
+  "IEEE",
+  "WCAG",
+  "HTTP",
+  "HTTPS",
+  "COVID",
+  "FIPS",
+  "NIST",
+  "SOC",
+  "PCI",
+  "HIPAA",
+  "GPT",
+  "CUDA",
+  "ARM",
+  "AMD",
+  "USB",
+  "HDMI",
+  "DDR",
+  "HBM"
+]);
+var EXECUTIVE_POINTERS = [
+  {
+    rule: "source path in executive prose",
+    re: /(?<![\w/.-])(?:\.{1,2}\/)?(?:[\w.-]+\/)+[\w.-]+\.(?:m?js|cjs|tsx?|jsx|py|go|rs|rb|java|kt|swift|css|scss|ya?ml|json|toml|sql|sh|md)\b/g
+  },
+  {
+    rule: "source file in executive prose",
+    re: /(?<![\w/.-])[\w-]+\.(?:m?js|cjs|tsx?|jsx|css|scss|ya?ml|json|toml|sql|sh)\b/g
+  },
+  { rule: "issue key in executive prose", re: /\b([A-Z]{3,12})-\d{1,7}\b/g },
+  { rule: "PR or MR reference in executive prose", re: /\b[\w.-]+\/[\w.-]+#\d{1,6}\b|(?<![\w/])!\d{1,6}\b|(?<![\w/])#\d{2,6}\b/g },
+  { rule: "commit SHA in executive prose", re: /\b(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b/g }
+];
+function checkExecutive(text) {
+  const findings = check(text);
+  const add = (line, rule, excerpt) => findings.push({ line, rule, excerpt: excerpt.trim().slice(0, 80) });
+  const raw = text.split(/\r?\n/);
+  const map = spanMap(raw);
+  raw.forEach((line, i) => {
+    if (!map[i]) return;
+    if (/^\s{0,3}\[[^\]]+\]:\s/.test(line)) return;
+    const visible = line.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\[([^\]]*)\]\[[^\]]*\]/g, "$1").replace(/\bhttps?:\/\/\S+/g, " ");
+    const covered = [];
+    for (const { rule, re } of EXECUTIVE_POINTERS) {
+      for (const m of visible.matchAll(re)) {
+        const start = m.index;
+        const end = start + m[0].length;
+        if (covered.some(([s, e]) => start >= s && end <= e)) continue;
+        if (rule === "source file in executive prose" && NOT_CODE.some((p) => p.test(m[0]))) continue;
+        if (rule === "issue key in executive prose" && NOT_ISSUE_KEY_PREFIX.has(m[1])) continue;
+        covered.push([start, end]);
+        add(i + 1, rule, m[0]);
       }
     }
   });
@@ -8255,9 +8328,22 @@ function buildProgram(state = { exitCode: 0 }) {
   const threads = program2.command("threads").description("Read-only helpers for answering PR review threads.");
   threads.command("list").description("Unresolved review threads, oldest first.").requiredOption("--pr <number>", "pull request").option("--repo <owner/repo>", "repository (default: the current one)").option("--all", "include resolved threads").action((o) => print(listThreads(o)));
   threads.command("owner").description("The commit that last changed a line, and the open PR that contains it.").requiredOption("--path <file>", "file").requiredOption("--line <n>", "line").option("--repo <owner/repo>", "repository (default: the current one)").action((o) => print(owner(o)));
-  program2.command("prose [files...]").description("Check prose for the write-clearly rules. Reads stdin when no files are given. Exits 1 when anything is flagged.").option("--json", "print findings as JSON").option("--github", "also check text bound for GitHub: finding numbers and IDs, review details (review rounds, reviewer counts, models, model families, self-review findings), code outside backticks, broken Markdown").action(async (files, o) => {
+  program2.command("prose [files...]").description("Check prose for the write-clearly rules. Reads stdin when no files are given. Exits 1 when anything is flagged.").option("--json", "print findings as JSON").option("--github", "also check text bound for GitHub: finding numbers and IDs, review details (review rounds, reviewer counts, models, model families, self-review findings), code outside backticks, broken Markdown").option("--executive", "also check leadership prose, one-pagers and slides for leaked implementation pointers (source paths, issue keys, PR/MR numbers, commit SHAs)").action(async (files, o) => {
     const inputs = files.length ? files.map((f) => [f, readFileSync10(f, "utf8")]) : [["<stdin>", await readStdin()]];
-    const run4 = o.github ? checkGithub : check;
+    const run4 = (text) => {
+      if (o.github && o.executive) {
+        const seen = /* @__PURE__ */ new Set();
+        return [...checkGithub(text), ...checkExecutive(text)].filter((f) => {
+          const k = `${f.line}\0${f.rule}\0${f.excerpt}`;
+          if (seen.has(k)) return false;
+          seen.add(k);
+          return true;
+        }).sort((a, b) => a.line - b.line);
+      }
+      if (o.executive) return checkExecutive(text);
+      if (o.github) return checkGithub(text);
+      return check(text);
+    };
     const all = inputs.flatMap(([file, text]) => run4(text).map((f) => ({ file, ...f })));
     if (o.json) console.log(JSON.stringify(all, null, 2));
     else for (const f of all) console.log(`${f.file}:${f.line}: ${f.rule}: ${f.excerpt}`);

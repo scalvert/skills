@@ -14,6 +14,7 @@
 //   agent-review prose                 check stdin
 //   agent-review prose --json ...      print findings as JSON
 //   agent-review prose --github ...    also check text bound for GitHub (see checkGithub)
+//   agent-review prose --executive ... also check leadership prose for leaked implementation pointers (see checkExecutive)
 // Exits 1 when anything is flagged.
 
 // Flagged wherever they appear.
@@ -100,6 +101,15 @@ export const PATTERNS = [
   // INSERT_SOURCE_URL_HERE. Matched on the original case, so that an
   // identifier such as insert_row is not a placeholder.
   { rule: "placeholder", cased: true, re: /\b(?:INSERT|PASTE)_[A-Z0-9_]+\b/ },
+  // Vague compound shorthand ("baseline-backed enforcement", "policy-driven approach"):
+  // narrow to vague business/process stems so established technical terms like
+  // "event-driven architecture" and "cloud-native approach" do not false-flag.
+  {
+    rule: "vague compound jargon",
+    re: /\b(?:baseline-backed|policy-driven|guardrail-driven|metric-driven|data-driven|outcome-driven|value-driven|ai-native|agent-first)\s+(?:enforcement|governance|approach|strategy|workflow|model|layer|guardrails?|checks?)\b/,
+  },
+  // Defensive negations ("This is not a broken product", "This isn't a rewrite") plant the doubt they try to deny.
+  { rule: "defensive negation", re: /\bthis (?:is not|isn't) (?:a )?(?:broken|bad|rewrite|criticism|attack)\b/ },
 ];
 
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -461,6 +471,60 @@ export function checkGithub(text) {
         if (covered.some(([s, e]) => start >= s && end <= e)) continue;
         covered.push([start, end]);
         add(n, `unformatted code (${kind})`, token);
+      }
+    }
+  });
+  return findings.sort((a, b) => a.line - b.line);
+}
+
+// Executive prose (one-pagers, slides, leadership summaries) should describe
+// system-wide patterns in plain prose rather than leaking source paths, issue
+// keys, PR/MR numbers, or commit SHAs that belong in an evidence appendix.
+// Unlike checkGithub, inline backticks do NOT exempt these pointers here.
+const NOT_ISSUE_KEY_PREFIX = new Set([
+  "SHA", "UTF", "AES", "RSA", "TLS", "ISO", "RFC", "IEEE", "WCAG", "HTTP",
+  "HTTPS", "COVID", "FIPS", "NIST", "SOC", "PCI", "HIPAA", "GPT", "CUDA",
+  "ARM", "AMD", "USB", "HDMI", "DDR", "HBM",
+]);
+
+const EXECUTIVE_POINTERS = [
+  {
+    rule: "source path in executive prose",
+    re: /(?<![\w/.-])(?:\.{1,2}\/)?(?:[\w.-]+\/)+[\w.-]+\.(?:m?js|cjs|tsx?|jsx|py|go|rs|rb|java|kt|swift|css|scss|ya?ml|json|toml|sql|sh|md)\b/g,
+  },
+  {
+    rule: "source file in executive prose",
+    re: /(?<![\w/.-])[\w-]+\.(?:m?js|cjs|tsx?|jsx|css|scss|ya?ml|json|toml|sql|sh)\b/g,
+  },
+  { rule: "issue key in executive prose", re: /\b([A-Z]{3,12})-\d{1,7}\b/g },
+  { rule: "PR or MR reference in executive prose", re: /\b[\w.-]+\/[\w.-]+#\d{1,6}\b|(?<![\w/])!\d{1,6}\b|(?<![\w/])#\d{2,6}\b/g },
+  { rule: "commit SHA in executive prose", re: /\b(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b/g },
+];
+
+export function checkExecutive(text) {
+  const findings = check(text);
+  const add = (line, rule, excerpt) => findings.push({ line, rule, excerpt: excerpt.trim().slice(0, 80) });
+  const raw = text.split(/\r?\n/);
+  const map = spanMap(raw);
+  raw.forEach((line, i) => {
+    if (!map[i]) return;
+    // Reference-link definitions never render; strip inline link targets,
+    // reference labels, and bare URLs so legitimate links do not false-flag.
+    if (/^\s{0,3}\[[^\]]+\]:\s/.test(line)) return;
+    const visible = line
+      .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/\[([^\]]*)\]\[[^\]]*\]/g, "$1")
+      .replace(/\bhttps?:\/\/\S+/g, " ");
+    const covered = [];
+    for (const { rule, re } of EXECUTIVE_POINTERS) {
+      for (const m of visible.matchAll(re)) {
+        const start = m.index;
+        const end = start + m[0].length;
+        if (covered.some(([s, e]) => start >= s && end <= e)) continue;
+        if (rule === "source file in executive prose" && NOT_CODE.some((p) => p.test(m[0]))) continue;
+        if (rule === "issue key in executive prose" && NOT_ISSUE_KEY_PREFIX.has(m[1])) continue;
+        covered.push([start, end]);
+        add(i + 1, rule, m[0]);
       }
     }
   });

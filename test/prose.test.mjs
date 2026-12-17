@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { check } from "../cli/src/check-prose.mjs";
+import { check, checkExecutive } from "../cli/src/check-prose.mjs";
 
 const rules = (text) => check(text).map((f) => f.rule);
 
@@ -106,6 +106,12 @@ test("flags patterns that a fixed phrase cannot catch", () => {
     ["See INSERT_SOURCE_URL_30 for details.", "placeholder"],
     ["See PASTE_SOURCE_URL_30 for details.", "placeholder"],
     ["Official site: (Add your channel URL here)", "placeholder"],
+    ["We rely on baseline-backed enforcement in CI.", "vague compound jargon"],
+    ["The team adopted a policy-driven approach.", "vague compound jargon"],
+    ["This is not a broken product.", "defensive negation"],
+    ["This is not a rewrite of the platform.", "defensive negation"],
+    ["This isn't a rewrite of the platform.", "defensive negation"],
+    ["This isn't broken.", "defensive negation"],
   ];
   for (const [text, rule] of cases) {
     assert.ok(rules(text).includes(rule), `expected ${rule} for: ${text}; got ${rules(text).join(", ")}`);
@@ -154,8 +160,42 @@ test("leaves ordinary technical prose alone", () => {
     "",
     "The worker keeps",
     "no cache, no queue.",
+    "We use an event-driven architecture with a cloud-native approach and mobile-first approach.",
   ].join("\n");
   assert.deepEqual(check(clean), []);
+});
+
+test("executive check flags leaked implementation pointers even in backticks", () => {
+  const leaky = [
+    "## Technical architecture",
+    "",
+    "The change in `src/api/index.ts`, `./cli/src/check-prose.mjs`, `shared/scalvert/skills/write-clearly/SKILL.md`, `server/index.ts`, `.github/workflows/ci.yml`, `package.json`, and `global.css` fixed `PROJ-7` in `!9`, `scalvert/skills#123`, and commit `d22a883e09`.",
+    "Feedback #10366 still fails.",
+  ].join("\n");
+  const found = checkExecutive(leaky).map((f) => f.rule);
+  for (const expected of [
+    "source path in executive prose",
+    "source file in executive prose",
+    "issue key in executive prose",
+    "PR or MR reference in executive prose",
+    "commit SHA in executive prose",
+  ]) {
+    assert.ok(found.includes(expected), `expected ${expected}; got ${found.join(", ")}`);
+  }
+  assert.equal(checkExecutive("Fixed in !9.").map((f) => f.rule).includes("PR or MR reference in executive prose"), true);
+  assert.equal(checkExecutive("See scalvert/skills#123.").map((f) => f.rule).includes("PR or MR reference in executive prose"), true);
+  assert.equal(checkExecutive("Tracked in #10366.").map((f) => f.rule).includes("PR or MR reference in executive prose"), true);
+
+  const cleanExec = [
+    "## Technical architecture",
+    "",
+    "Thirteen pairs of top-level modules import each other bidirectionally, and CI skips type-checking for the Desktop app.",
+    "The service runs on Node.js and Next.js using SHA-256, UTF-16, and TLS-13; step #1 is complete after COVID-19.",
+    "See [the migration][PROJ-123] and the [architecture plan](https://example.com/src/plan-1234).",
+    "",
+    "[PROJ-123]: https://example.com/docs/rollout.yml",
+  ].join("\n");
+  assert.deepEqual(checkExecutive(cleanExec), []);
 });
 
 test("reports a rule once per line", () => {
