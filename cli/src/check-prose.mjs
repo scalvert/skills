@@ -100,6 +100,14 @@ export const PATTERNS = [
   // INSERT_SOURCE_URL_HERE. Matched on the original case, so that an
   // identifier such as insert_row is not a placeholder.
   { rule: "placeholder", cased: true, re: /\b(?:INSERT|PASTE)_[A-Z0-9_]+\b/ },
+  // Vague compound shorthand ("baseline-backed enforcement", "policy-driven governance"):
+  // say what the system actually does with a plain verb phrase.
+  {
+    rule: "vague compound jargon",
+    re: /\b[a-z]+-(?:backed|driven|centric|native|led|aware|first)\s+(?:enforcement|governance|architecture|approach|strategy|workflow|model|layer|guardrails?|checks?)\b/,
+  },
+  // Defensive negations ("This is not a broken product") plant the doubt they try to deny.
+  { rule: "defensive negation", re: /\bthis is not (?:a )?(?:broken|bad|rewrite|criticism|attack)\b/ },
 ];
 
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -461,6 +469,38 @@ export function checkGithub(text) {
         if (covered.some(([s, e]) => start >= s && end <= e)) continue;
         covered.push([start, end]);
         add(n, `unformatted code (${kind})`, token);
+      }
+    }
+  });
+  return findings.sort((a, b) => a.line - b.line);
+}
+
+// Executive prose (one-pagers, slides, leadership summaries) should describe
+// system-wide patterns in plain prose rather than leaking source paths, issue
+// keys, PR/MR numbers, or commit SHAs that belong in an evidence appendix.
+// Unlike checkGithub, inline backticks do NOT exempt these pointers here.
+const EXECUTIVE_POINTERS = [
+  { rule: "source path in executive prose", re: /(?<![\w/.-])(?:src|packages|scripts|docs|test|tests|lib|app|apps|cli|ci)\/[\w./-]+/g },
+  { rule: "source file in executive prose", re: /(?<![\w/.-])[\w-]+\.(?:m?js|cjs|tsx?|jsx|css|scss|ya?ml|toml|sql|sh)\b/g },
+  { rule: "issue key in executive prose", re: /\b[A-Z]{2,12}-\d{2,7}\b/g },
+  { rule: "PR or MR reference in executive prose", re: /(?<![\w/])(?:!\d{2,6}|#\d{2,6})\b/g },
+  { rule: "commit SHA in executive prose", re: /\b(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b/g },
+];
+
+export function checkExecutive(text) {
+  const findings = check(text);
+  const add = (line, rule, excerpt) => findings.push({ line, rule, excerpt: excerpt.trim().slice(0, 80) });
+  const raw = text.split(/\r?\n/);
+  const map = spanMap(raw);
+  raw.forEach((line, i) => {
+    if (!map[i]) return;
+    // Strip URLs and markdown link targets so legitimate links do not false-flag.
+    const visible = line
+      .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/\bhttps?:\/\/\S+/g, " ");
+    for (const { rule, re } of EXECUTIVE_POINTERS) {
+      for (const m of visible.matchAll(re)) {
+        add(i + 1, rule, m[0]);
       }
     }
   });

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { check } from "../cli/src/check-prose.mjs";
+import { check, checkExecutive } from "../cli/src/check-prose.mjs";
 
 const rules = (text) => check(text).map((f) => f.rule);
 
@@ -106,6 +106,10 @@ test("flags patterns that a fixed phrase cannot catch", () => {
     ["See INSERT_SOURCE_URL_30 for details.", "placeholder"],
     ["See PASTE_SOURCE_URL_30 for details.", "placeholder"],
     ["Official site: (Add your channel URL here)", "placeholder"],
+    ["We rely on baseline-backed enforcement in CI.", "vague compound jargon"],
+    ["The team adopted a policy-driven approach.", "vague compound jargon"],
+    ["This is not a broken product.", "defensive negation"],
+    ["This is not a rewrite of the platform.", "defensive negation"],
   ];
   for (const [text, rule] of cases) {
     assert.ok(rules(text).includes(rule), `expected ${rule} for: ${text}; got ${rules(text).join(", ")}`);
@@ -156,6 +160,33 @@ test("leaves ordinary technical prose alone", () => {
     "no cache, no queue.",
   ].join("\n");
   assert.deepEqual(check(clean), []);
+});
+
+test("executive check flags leaked implementation pointers even in backticks", () => {
+  const leaky = [
+    "## Technical architecture",
+    "",
+    "The change in `src/api/index.ts` and `global.css` fixed `PROJ-1234` in `!4992` (commit `d22a883e09`).",
+    "Feedback #10366 still fails.",
+  ].join("\n");
+  const found = checkExecutive(leaky).map((f) => f.rule);
+  for (const expected of [
+    "source path in executive prose",
+    "source file in executive prose",
+    "issue key in executive prose",
+    "PR or MR reference in executive prose",
+    "commit SHA in executive prose",
+  ]) {
+    assert.ok(found.includes(expected), `expected ${expected}; got ${found.join(", ")}`);
+  }
+
+  const cleanExec = [
+    "## Technical architecture",
+    "",
+    "Thirteen pairs of top-level modules import each other bidirectionally, and CI skips type-checking for the Desktop app.",
+    "See the [architecture plan](https://example.com/src/plan-1234) for details.",
+  ].join("\n");
+  assert.deepEqual(checkExecutive(cleanExec), []);
 });
 
 test("reports a rule once per line", () => {

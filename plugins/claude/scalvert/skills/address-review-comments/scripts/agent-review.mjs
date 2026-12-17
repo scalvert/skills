@@ -3609,7 +3609,15 @@ var PATTERNS = [
   },
   // INSERT_SOURCE_URL_HERE. Matched on the original case, so that an
   // identifier such as insert_row is not a placeholder.
-  { rule: "placeholder", cased: true, re: /\b(?:INSERT|PASTE)_[A-Z0-9_]+\b/ }
+  { rule: "placeholder", cased: true, re: /\b(?:INSERT|PASTE)_[A-Z0-9_]+\b/ },
+  // Vague compound shorthand ("baseline-backed enforcement", "policy-driven governance"):
+  // say what the system actually does with a plain verb phrase.
+  {
+    rule: "vague compound jargon",
+    re: /\b[a-z]+-(?:backed|driven|centric|native|led|aware|first)\s+(?:enforcement|governance|architecture|approach|strategy|workflow|model|layer|guardrails?|checks?)\b/
+  },
+  // Defensive negations ("This is not a broken product") plant the doubt they try to deny.
+  { rule: "defensive negation", re: /\bthis is not (?:a )?(?:broken|bad|rewrite|criticism|attack)\b/ }
 ];
 var escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 var phraseRe = (phrase) => new RegExp(`(^|[^a-z0-9_])${escapeRe(phrase)}([^a-z0-9_]|$)`);
@@ -3899,6 +3907,29 @@ function checkGithub(text) {
         if (covered.some(([s, e]) => start >= s && end <= e)) continue;
         covered.push([start, end]);
         add(n, `unformatted code (${kind})`, token);
+      }
+    }
+  });
+  return findings.sort((a, b) => a.line - b.line);
+}
+var EXECUTIVE_POINTERS = [
+  { rule: "source path in executive prose", re: /(?<![\w/.-])(?:src|packages|scripts|docs|test|tests|lib|app|apps|cli|ci)\/[\w./-]+/g },
+  { rule: "source file in executive prose", re: /(?<![\w/.-])[\w-]+\.(?:m?js|cjs|tsx?|jsx|css|scss|ya?ml|toml|sql|sh)\b/g },
+  { rule: "issue key in executive prose", re: /\b[A-Z]{2,12}-\d{2,7}\b/g },
+  { rule: "PR or MR reference in executive prose", re: /(?<![\w/])(?:!\d{2,6}|#\d{2,6})\b/g },
+  { rule: "commit SHA in executive prose", re: /\b(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b/g }
+];
+function checkExecutive(text) {
+  const findings = check(text);
+  const add = (line, rule, excerpt) => findings.push({ line, rule, excerpt: excerpt.trim().slice(0, 80) });
+  const raw = text.split(/\r?\n/);
+  const map = spanMap(raw);
+  raw.forEach((line, i) => {
+    if (!map[i]) return;
+    const visible = line.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\bhttps?:\/\/\S+/g, " ");
+    for (const { rule, re } of EXECUTIVE_POINTERS) {
+      for (const m of visible.matchAll(re)) {
+        add(i + 1, rule, m[0]);
       }
     }
   });
@@ -8255,9 +8286,9 @@ function buildProgram(state = { exitCode: 0 }) {
   const threads = program2.command("threads").description("Read-only helpers for answering PR review threads.");
   threads.command("list").description("Unresolved review threads, oldest first.").requiredOption("--pr <number>", "pull request").option("--repo <owner/repo>", "repository (default: the current one)").option("--all", "include resolved threads").action((o) => print(listThreads(o)));
   threads.command("owner").description("The commit that last changed a line, and the open PR that contains it.").requiredOption("--path <file>", "file").requiredOption("--line <n>", "line").option("--repo <owner/repo>", "repository (default: the current one)").action((o) => print(owner(o)));
-  program2.command("prose [files...]").description("Check prose for the write-clearly rules. Reads stdin when no files are given. Exits 1 when anything is flagged.").option("--json", "print findings as JSON").option("--github", "also check text bound for GitHub: finding numbers and IDs, review details (review rounds, reviewer counts, models, model families, self-review findings), code outside backticks, broken Markdown").action(async (files, o) => {
+  program2.command("prose [files...]").description("Check prose for the write-clearly rules. Reads stdin when no files are given. Exits 1 when anything is flagged.").option("--json", "print findings as JSON").option("--github", "also check text bound for GitHub: finding numbers and IDs, review details (review rounds, reviewer counts, models, model families, self-review findings), code outside backticks, broken Markdown").option("--executive", "also check leadership prose, one-pagers and slides for leaked implementation pointers (source paths, issue keys, PR/MR numbers, commit SHAs)").action(async (files, o) => {
     const inputs = files.length ? files.map((f) => [f, readFileSync10(f, "utf8")]) : [["<stdin>", await readStdin()]];
-    const run4 = o.github ? checkGithub : check;
+    const run4 = o.executive ? checkExecutive : o.github ? checkGithub : check;
     const all = inputs.flatMap(([file, text]) => run4(text).map((f) => ({ file, ...f })));
     if (o.json) console.log(JSON.stringify(all, null, 2));
     else for (const f of all) console.log(`${f.file}:${f.line}: ${f.rule}: ${f.excerpt}`);
