@@ -14,6 +14,7 @@
 //   agent-review prose                 check stdin
 //   agent-review prose --json ...      print findings as JSON
 //   agent-review prose --github ...    also check text bound for GitHub (see checkGithub)
+//   agent-review prose --executive ... also check leadership prose for leaked implementation pointers (see checkExecutive)
 // Exits 1 when anything is flagged.
 
 // Flagged wherever they appear.
@@ -106,8 +107,8 @@ export const PATTERNS = [
     rule: "vague compound jargon",
     re: /\b[a-z]+-(?:backed|driven|centric|native|led|aware|first)\s+(?:enforcement|governance|architecture|approach|strategy|workflow|model|layer|guardrails?|checks?)\b/,
   },
-  // Defensive negations ("This is not a broken product") plant the doubt they try to deny.
-  { rule: "defensive negation", re: /\bthis is not (?:a )?(?:broken|bad|rewrite|criticism|attack)\b/ },
+  // Defensive negations ("This is not a broken product", "This isn't a rewrite") plant the doubt they try to deny.
+  { rule: "defensive negation", re: /\bthis (?:is not|isn't) (?:a )?(?:broken|bad|rewrite|criticism|attack)\b/ },
 ];
 
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -494,12 +495,16 @@ export function checkExecutive(text) {
   const map = spanMap(raw);
   raw.forEach((line, i) => {
     if (!map[i]) return;
-    // Strip URLs and markdown link targets so legitimate links do not false-flag.
+    // Reference-link definitions never render; strip inline link targets,
+    // reference labels, and bare URLs so legitimate links do not false-flag.
+    if (/^\s{0,3}\[[^\]]+\]:\s/.test(line)) return;
     const visible = line
       .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/\[([^\]]*)\]\[[^\]]*\]/g, "$1")
       .replace(/\bhttps?:\/\/\S+/g, " ");
     for (const { rule, re } of EXECUTIVE_POINTERS) {
       for (const m of visible.matchAll(re)) {
+        if (rule === "source file in executive prose" && NOT_CODE.some((p) => p.test(m[0]))) continue;
         add(i + 1, rule, m[0]);
       }
     }

@@ -110,6 +110,8 @@ test("flags patterns that a fixed phrase cannot catch", () => {
     ["The team adopted a policy-driven approach.", "vague compound jargon"],
     ["This is not a broken product.", "defensive negation"],
     ["This is not a rewrite of the platform.", "defensive negation"],
+    ["This isn't a rewrite of the platform.", "defensive negation"],
+    ["This isn't broken.", "defensive negation"],
   ];
   for (const [text, rule] of cases) {
     assert.ok(rules(text).includes(rule), `expected ${rule} for: ${text}; got ${rules(text).join(", ")}`);
@@ -184,7 +186,9 @@ test("executive check flags leaked implementation pointers even in backticks", (
     "## Technical architecture",
     "",
     "Thirteen pairs of top-level modules import each other bidirectionally, and CI skips type-checking for the Desktop app.",
-    "See the [architecture plan](https://example.com/src/plan-1234) for details.",
+    "The service runs on Node.js and Next.js. See [the migration][PROJ-123] and the [architecture plan](https://example.com/src/plan-1234).",
+    "",
+    "[PROJ-123]: https://example.com/docs/rollout.yml",
   ].join("\n");
   assert.deepEqual(checkExecutive(cleanExec), []);
 });

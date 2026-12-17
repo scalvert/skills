@@ -3616,8 +3616,8 @@ var PATTERNS = [
     rule: "vague compound jargon",
     re: /\b[a-z]+-(?:backed|driven|centric|native|led|aware|first)\s+(?:enforcement|governance|architecture|approach|strategy|workflow|model|layer|guardrails?|checks?)\b/
   },
-  // Defensive negations ("This is not a broken product") plant the doubt they try to deny.
-  { rule: "defensive negation", re: /\bthis is not (?:a )?(?:broken|bad|rewrite|criticism|attack)\b/ }
+  // Defensive negations ("This is not a broken product", "This isn't a rewrite") plant the doubt they try to deny.
+  { rule: "defensive negation", re: /\bthis (?:is not|isn't) (?:a )?(?:broken|bad|rewrite|criticism|attack)\b/ }
 ];
 var escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 var phraseRe = (phrase) => new RegExp(`(^|[^a-z0-9_])${escapeRe(phrase)}([^a-z0-9_]|$)`);
@@ -3926,9 +3926,11 @@ function checkExecutive(text) {
   const map = spanMap(raw);
   raw.forEach((line, i) => {
     if (!map[i]) return;
-    const visible = line.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\bhttps?:\/\/\S+/g, " ");
+    if (/^\s{0,3}\[[^\]]+\]:\s/.test(line)) return;
+    const visible = line.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\[([^\]]*)\]\[[^\]]*\]/g, "$1").replace(/\bhttps?:\/\/\S+/g, " ");
     for (const { rule, re } of EXECUTIVE_POINTERS) {
       for (const m of visible.matchAll(re)) {
+        if (rule === "source file in executive prose" && NOT_CODE.some((p) => p.test(m[0]))) continue;
         add(i + 1, rule, m[0]);
       }
     }

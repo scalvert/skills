@@ -128,6 +128,15 @@ test("prose --github exits 1 on code outside backticks and 0 once it is formatte
   assert.equal(good.status, 0, good.stdout);
 });
 
+test("prose --executive exits 1 on leaked pointers and 0 on clean leadership prose", () => {
+  const bad = cli(["prose", "--executive"], { input: "The fix in `src/api/index.ts` landed in `!4992`.\n" });
+  assert.equal(bad.status, 1);
+  assert.match(bad.stdout, /source path in executive prose: src\/api\/index\.ts/);
+  assert.match(bad.stdout, /PR or MR reference in executive prose: !4992/);
+  const good = cli(["prose", "--executive"], { input: "Thirteen module pairs import each other bidirectionally on Node.js.\n" });
+  assert.equal(good.status, 0, good.stdout);
+});
+
 test("prose reads stdin and exits 1 on a flag", () => {
   mkdirSync(join(tmpdir(), "cli-prose"), { recursive: true });
   assert.equal(cli(["prose"], { input: "Plain words.\n" }).status, 0);
