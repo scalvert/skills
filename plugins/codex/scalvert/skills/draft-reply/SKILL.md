@@ -58,9 +58,10 @@ Start a subagent with a fresh context. Give it only:
 
 - the draft,
 - the audience, and what they should understand or do after reading it,
-- the user's messages that asked for or shaped the text, under the heading "Examples the user gave to explain what they mean".
+- the points the user asked the text to make, quoted from their messages, under the heading "Points the user asked for",
+- the user's other messages that shaped the text, under the heading "Examples the user gave to explain what they mean".
 
-Ask it to return every line of the draft that does one of these, with the line quoted:
+Ask it to return every line of the draft that does one of these, with the line quoted, and to leave alone a line that makes one of the points the user asked for:
 
 1. Repeats or closely paraphrases a specific case from the user's messages.
 2. Names a detail the audience does not need in order to understand what is in place or what to do, such as a single rule, ticket, file, job name, count or tactic.
