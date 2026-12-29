@@ -91,7 +91,7 @@ Fix the sentence, not the word. Each pattern usually marks an empty claim. Swapp
 
 ### Parataxis
 
-Generated text strings short declarative sentences together because they sound concise and emphatic, and it turns a messy relationship into a tidy contrast ("pa2 is well tested. Very little stops a new problem from merging."). The reader is left to guess whether the second sentence explains the first, contradicts it, or only adds drama, and the prose sounds more decisive than the evidence. Avoid it at all costs:
+Generated text strings short declarative sentences together because they sound concise and emphatic, and it turns a messy relationship into a tidy contrast ("The parser is well tested. Very little stops a new problem from merging."). The reader is left to guess whether the second sentence explains the first, contradicts it, or only adds drama, and the prose sounds more decisive than the evidence. Avoid it at all costs:
 
 - Avoid strings of short declarative sentences, sentence fragments, and punchy contrast formulas such as "X. Y." or "X. Nothing does Y."
 - Join adjacent sentences that express one thought.
@@ -99,7 +99,7 @@ Generated text strings short declarative sentences together because they sound c
 - For each pair of neighboring sentences, ask whether the second explains the first, contradicts it, or merely sounds dramatic. If it only sounds dramatic, merge it or cut it.
 - Vary sentence length, and do not make the prose sound more decisive than the evidence.
 
-For example, "pa2 is well tested and instrumented, but the merge process still allows new problems through" states the relationship directly instead of relying on a punchy juxtaposition.
+For example, "The parser is well tested and instrumented, but the merge process still allows new problems through" states the relationship directly instead of relying on a punchy juxtaposition.
 
 ### Formatting
 

@@ -217,7 +217,7 @@ test("words inside other words do not match", () => {
 
 test("flags parataxis: a short contrast pair", () => {
   for (const text of [
-    "pa2 is well tested and well instrumented. Very little stops a new problem from merging.",
+    "The parser is well tested and well instrumented. Very little stops a new problem from merging.",
     "The release flow checks a release candidate carefully. Nothing checks the `main` it is cut from.",
   ]) {
     assert.ok(rules(text).includes("short contrast pair"), `expected a flag for: ${text}`);
@@ -231,7 +231,7 @@ test("flags parataxis: a run of short sentences", () => {
 
 test("passes connected prose", () => {
   for (const text of [
-    "pa2 is well tested and instrumented, but the merge process still allows new problems through.",
+    "The parser is well tested and instrumented, but the merge process still allows new problems through.",
     "The cut takes the tip of main without reading its pipeline status. The accepted proposal says it should refuse a failing commit, so the gap is in the implementation.",
     "- **CI first.** The first two tracks change CI and config only, and each check runs in report mode before it can block a merge.",
     "| Short. | Cells. | Are. |",

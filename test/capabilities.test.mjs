@@ -352,6 +352,7 @@ test("lens run and agent run --via codex: the output schema is passed for a lens
   writeFileSync(
     join(bin, "codex"),
     `#!/bin/sh
+cat > /dev/null
 echo "$@" >> "$STUB_LOG"
 while [ $# -gt 0 ]; do [ "$1" = "-o" ] && out="$2"; shift; done
 printf '%s' '{"findings":[]}' > "$out"
