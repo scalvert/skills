@@ -50,7 +50,11 @@ Follow `write-clearly`.
 
 Put a blank line between paragraphs in every format.
 
-### 6. Deliver
+### 6. Check the altitude
+
+{{> altitude-check}}
+
+### 7. Deliver
 
 Chat views and Markdown previews collapse line breaks, so text copied from them arrives as one block.
 
@@ -64,5 +68,6 @@ Below the drafts, list the lines that state an opinion or a feeling as the user'
 ## Done when
 
 - Every fact in the reply was checked, or is marked as unchecked.
+- The altitude check is done for each message.
 - Each message is in its own plain text file, and the first is on the clipboard with its line breaks.
 - Nothing was sent.

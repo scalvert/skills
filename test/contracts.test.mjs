@@ -72,7 +72,7 @@ test("the command surface: every command, argument and flag", () => {
     "policy shim <dir>",
     "threads list --all --pr --repo",
     "threads owner --line --path --repo",
-    "prose [files...] --github --json",
+    "prose [files...] --executive --github --json",
   ]);
 });
 

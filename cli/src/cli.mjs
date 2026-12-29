@@ -7,7 +7,7 @@
 
 import { readFileSync } from "node:fs";
 import { Command, CommanderError, Option } from "commander";
-import { check as checkProse, checkGithub } from "./check-prose.mjs";
+import { check as checkProse, checkExecutive, checkGithub } from "./check-prose.mjs";
 import { KINDS, check as checkDecision, rubricText } from "./classify.mjs";
 import { PRESETS, SHIMMED, checkCommand, checkTool, load as loadPermissions, writeCodexRules, writeShims } from "./permissions.mjs";
 import { HARNESS_COMMANDS, allReviewViews, loadHarness, presentOpen, presentReport, runHarness } from "./harness.mjs";
@@ -377,9 +377,25 @@ export function buildProgram(state = { exitCode: 0 }) {
     .description("Check prose for the write-clearly rules. Reads stdin when no files are given. Exits 1 when anything is flagged.")
     .option("--json", "print findings as JSON")
     .option("--github", "also check text bound for GitHub: finding numbers and IDs, review details (review rounds, reviewer counts, models, model families, self-review findings), code outside backticks, broken Markdown")
+    .option("--executive", "also check leadership prose, one-pagers and slides for leaked implementation pointers (source paths, issue keys, PR/MR numbers, commit SHAs)")
     .action(async (files, o) => {
       const inputs = files.length ? files.map((f) => [f, readFileSync(f, "utf8")]) : [["<stdin>", await readStdin()]];
-      const run = o.github ? checkGithub : checkProse;
+      const run = (text) => {
+        if (o.github && o.executive) {
+          const seen = new Set();
+          return [...checkGithub(text), ...checkExecutive(text)]
+            .filter((f) => {
+              const k = `${f.line}\0${f.rule}\0${f.excerpt}`;
+              if (seen.has(k)) return false;
+              seen.add(k);
+              return true;
+            })
+            .sort((a, b) => a.line - b.line);
+        }
+        if (o.executive) return checkExecutive(text);
+        if (o.github) return checkGithub(text);
+        return checkProse(text);
+      };
       const all = inputs.flatMap(([file, text]) => run(text).map((f) => ({ file, ...f })));
       if (o.json) console.log(JSON.stringify(all, null, 2));
       else for (const f of all) console.log(`${f.file}:${f.line}: ${f.rule}: ${f.excerpt}`);
