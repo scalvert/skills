@@ -24,7 +24,8 @@ The goal is writing that is easy to understand on the first read and sounds like
 4. Organize the content around the reader's path through the idea, not the order in which the writer thought of it.
 5. Rewrite for clarity and natural voice.
 6. Run the plain-language and humanizer checks below, then the script check.
-7. Verify that the final version introduces no unsupported claim and contains no avoidable AI patterns.
+7. When someone other than the user will read the text, run the altitude check below.
+8. Verify that the final version introduces no unsupported claim and contains no avoidable AI patterns.
 
 ## Clarity and plain language
 
@@ -160,6 +161,10 @@ node <skill>/scripts/agent-review.mjs prose --executive draft.md
 
 It also flags source file paths, issue keys (`PROJ-123`), PR or MR numbers (`!9`, `owner/repo#123`, `#10366`), and commit SHAs even inside inline backticks (fenced code blocks and block quotes remain exempt), and combines cleanly with `--github` when both flags are passed.
 
+## Altitude check
+
+{{> altitude-check}}
+
 ## Final check
 
 Before returning the prose, confirm:
@@ -170,6 +175,7 @@ Before returning the prose, confirm:
 - The structure fits the audience and purpose.
 - The text contains no unsupported factual claims, filler, hype, AI-pattern phrasing, or meta-commentary.
 - The prose check passes, or each remaining flag is deliberate.
+- For text someone other than the user will read, the altitude check is done.
 - The output is only the reader-facing prose unless the user asked for analysis.
 
 ## Audit mode
